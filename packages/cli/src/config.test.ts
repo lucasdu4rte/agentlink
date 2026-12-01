@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ConfigError, DEFAULT_RUNNER_COMMAND, defaultConfig, loadConfig, modeFor, saveConfig } from './config'
@@ -83,6 +83,12 @@ test('saveConfig leaves no temporary file behind and replaces an existing config
   saveConfig(dir, defaultConfig('maria', 'https://relay.example'))
   expect(readdirSync(dir)).toEqual(['config.toml'])
   expect(loadConfig(dir).handle).toBe('maria')
+})
+
+test('saveConfig removes its temporary file when the rename fails', () => {
+  mkdirSync(join(dir, 'config.toml'))
+  expect(() => saveConfig(dir, defaultConfig('lucas', 'https://relay.example'))).toThrow()
+  expect(readdirSync(dir)).toEqual(['config.toml'])
 })
 
 describe.skipIf(process.platform === 'win32')('file permissions', () => {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { ADMIN_SECRET, createFakeRelay, INVITE_SECRET, type FakeRelay } from '../../test/fake-relay'
+import type { Deps } from '../deps'
 import { RelayClient } from '../relay-client'
 import { PAIR_WAIT_MS } from './pair'
 import { createDevice, RELAY_URL, type Device } from '../../test/harness'
@@ -222,11 +223,11 @@ test('status shows the handle, relay, connection, peers and local message counts
     'Pares:',
     '  luis (GitHub: luis-gh)',
     'Mensagens locais:',
-    '  pending: 1',
-    '  processing: 0',
-    '  done: 2',
-    '  failed: 0',
-    '  unsupported: 0',
+    '  pendentes: 1',
+    '  em processamento: 0',
+    '  concluídas: 2',
+    '  com falha: 0',
+    '  não suportadas: 0',
   ])
 })
 
@@ -275,4 +276,123 @@ test('help exits 0 and prints usage on stdout', async () => {
   const lucas = device()
   expect(await lucas.run('--help')).toBe(0)
   expect(lucas.stdout.join('\n')).toContain('Uso: agentlink')
+})
+
+async function relayPeerHandles(by: Device, handle: string): Promise<string[]> {
+  const peers = await by.deps.relay(RELAY_URL, handle, (await by.deps.keys.load())!).listPeers()
+  return peers.map((peer) => peer.handle)
+}
+
+test('unpair removes a peer that exists only on the relay', async () => {
+  const lucas = await initialized('lucas', ['luis-gh'])
+  const luis = await initialized('luis', ['no spaces', '-bad', ''])
+  const creating = lucas.run('pair', 'create')
+  expect(await luis.run('pair', 'join', 'lucas', await codeShownBy(lucas))).toBe(1)
+  await creating
+  expect(luis.config().peers).toEqual({})
+  expect(await relayPeerHandles(luis, 'luis')).toEqual(['lucas'])
+
+  expect(await luis.run('unpair', 'lucas')).toBe(0)
+
+  expect(await relayPeerHandles(luis, 'luis')).toEqual([])
+  expect(luis.config().peers).toEqual({})
+})
+
+test('pair create picks up a relay-only peer left by an interrupted pairing', async () => {
+  const lucas = await initialized('lucas', ['', '', '', 'luis-gh'])
+  const luis = await initialized('luis', ['lucas-gh'])
+  const first = lucas.run('pair', 'create')
+  expect(await luis.run('pair', 'join', 'lucas', await codeShownBy(lucas))).toBe(0)
+  expect(await first).toBe(1)
+  expect(lucas.config().peers).toEqual({})
+  lucas.stdout.length = 0
+
+  expect(await lucas.run('pair', 'create')).toBe(0)
+
+  expect(lucas.config().peers.luis?.githubLogin).toBe('luis-gh')
+  expect(fingerprintPrinted(lucas)).toBe(fingerprintPrinted(luis))
+})
+
+test('after a failed login prompt on the joiner both sides re-pair with equal fingerprints', async () => {
+  const lucas = await initialized('lucas', ['luis-gh', 'luis-gh-again'])
+  const luis = await initialized('luis', ['no spaces', '-bad', '', 'lucas-gh'])
+  const firstAttempt = lucas.run('pair', 'create')
+  expect(await luis.run('pair', 'join', 'lucas', await codeShownBy(lucas))).toBe(1)
+  expect(await firstAttempt).toBe(0)
+  expect(luis.stderr.join('\n')).toContain('agentlink unpair lucas')
+  lucas.stdout.length = 0
+
+  expect(await luis.run('unpair', 'lucas')).toBe(0)
+  expect(await lucas.run('unpair', 'luis')).toBe(0)
+  const secondAttempt = lucas.run('pair', 'create')
+  const code = await codeShownBy(lucas)
+  expect(await luis.run('pair', 'join', 'lucas', code)).toBe(0)
+  expect(await secondAttempt).toBe(0)
+
+  expect(lucas.config().peers.luis?.githubLogin).toBe('luis-gh-again')
+  expect(luis.config().peers.lucas?.githubLogin).toBe('lucas-gh')
+  expect(fingerprintPrinted(lucas)).toBe(fingerprintPrinted(luis))
+})
+
+test('pair create keeps polling while the relay is unreachable', async () => {
+  let unreachable = false
+  let failures = 0
+  const lucas = device({
+    answers: ['luis-gh'],
+    sleep: async () => {
+      if (failures >= 2) unreachable = false
+      await Bun.sleep(1)
+    },
+  })
+  await lucas.run('init', 'lucas', '--relay', RELAY_URL)
+  const luis = await initialized('luis', ['lucas-gh'])
+  lucas.deps.relay = (relayUrl, handle, keys) =>
+    new RelayClient({
+      relayUrl,
+      handle,
+      keys,
+      now: relay.now,
+      fetch: (async (input: string | URL, init?: RequestInit) => {
+        if (unreachable && new URL(String(input)).pathname.endsWith('/peers')) {
+          failures += 1
+          throw new TypeError('fetch failed')
+        }
+        return relay.fetch(input, init)
+      }) as typeof fetch,
+    })
+
+  const creating = lucas.run('pair', 'create')
+  const code = await codeShownBy(lucas)
+  unreachable = true
+  expect(await luis.run('pair', 'join', 'lucas', code)).toBe(0)
+  expect(await creating).toBe(0)
+
+  expect(failures).toBeGreaterThanOrEqual(2)
+  expect(lucas.config().peers.luis?.githubLogin).toBe('luis-gh')
+})
+
+test('pair create prints the expiry as a local time, not an ISO string', async () => {
+  const lucas = device({ sleep: async (ms) => relay.advance(ms) })
+  await lucas.run('init', 'lucas', '--relay', RELAY_URL)
+  await lucas.run('pair', 'create')
+
+  const line = lucas.stdout.find((text) => text.startsWith('Válido até '))
+  expect(line).toMatch(/^Válido até \d{2}:\d{2}\. Peça/)
+  expect(line).not.toMatch(/\dT\d|Z/)
+})
+
+test('init accepts http only for loopback hosts', async () => {
+  for (const url of ['http://localhost:8787', 'http://127.0.0.1:8787', 'http://[::1]:8787']) {
+    const lucas = device()
+    expect(await lucas.run('init', 'lucas', '--relay', url)).toBe(0)
+    expect(lucas.config().relayUrl).toBe(url)
+    relay = createFakeRelay()
+  }
+})
+
+test('init rejects http for a non-loopback host with exit 2', async () => {
+  const lucas = device()
+  expect(await lucas.run('init', 'lucas', '--relay', 'http://relay.example.com')).toBe(2)
+  expect(lucas.stderr.join('\n')).toContain('https')
+  expect(await lucas.deps.keys.load()).toBeNull()
 })

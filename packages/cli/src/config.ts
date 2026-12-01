@@ -1,4 +1,4 @@
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse, stringify } from 'smol-toml'
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from './private-files'
@@ -60,8 +60,13 @@ export function saveConfig(dir: string, config: Config): void {
   ensurePrivateDir(dir)
   const path = join(dir, CONFIG_FILE)
   const temporary = `${path}.${process.pid}.tmp`
-  writeFileSync(temporary, stringify(toFile(config)), { mode: PRIVATE_FILE_MODE })
-  renameSync(temporary, path)
+  try {
+    writeFileSync(temporary, stringify(toFile(config)), { mode: PRIVATE_FILE_MODE })
+    renameSync(temporary, path)
+  } catch (error) {
+    rmSync(temporary, { force: true })
+    throw error
+  }
 }
 
 export function loadConfig(dir: string): Config {

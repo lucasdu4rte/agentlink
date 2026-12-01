@@ -153,6 +153,25 @@ test('a network failure becomes RelayError code "unreachable"', async () => {
   expect(error).toMatchObject({ status: 0, code: 'unreachable' })
 })
 
+test('a request that outlives the timeout becomes RelayError code "unreachable"', async () => {
+  const hanging = (async (_input: string | URL, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+    })) as typeof fetch
+  const client = clientFor('alice', generateDeviceKeys(), { fetch: hanging, requestTimeoutMs: 20 })
+
+  const error = await client.mailboxStatus().catch((caught: unknown) => caught)
+
+  expect(error).toBeInstanceOf(RelayError)
+  expect(error).toMatchObject({ status: 0, code: 'unreachable' })
+})
+
+test('requests carry an abort signal by default', async () => {
+  const { alice } = await pairedParties()
+  await alice.client.mailboxStatus()
+  expect(seenRequests.at(-1)?.signal).toBeDefined()
+})
+
 test('createPairing reports the expiry as an ISO timestamp', async () => {
   const { alice } = await pairedParties()
   const pairing = await alice.client.createPairing()

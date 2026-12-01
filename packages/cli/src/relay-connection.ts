@@ -52,7 +52,6 @@ export function startConnection(options: {
 class ReconnectingConnection implements RelayConnection {
   private socket: RelaySocket | null = null
   private state: ConnectionState | null = null
-  private stopped = false
   private failedAttempts = 0
   private reconnectTimer: unknown = null
   private pingTimer: unknown = null
@@ -70,7 +69,6 @@ class ReconnectingConnection implements RelayConnection {
   }
 
   close(): void {
-    this.stopped = true
     this.clearTimers()
     const socket = this.socket
     this.socket = null
@@ -101,7 +99,6 @@ class ReconnectingConnection implements RelayConnection {
   private lost(closeCode?: number): void {
     this.clearTimers()
     if (closeCode === REPLACED_CLOSE_CODE) {
-      this.stopped = true
       this.setState('replaced')
       return
     }

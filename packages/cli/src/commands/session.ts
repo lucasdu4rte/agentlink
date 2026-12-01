@@ -32,7 +32,7 @@ async function askGithubLogin(deps: Deps, peerHandle: string): Promise<string> {
     if (GITHUB_LOGIN.test(answer)) return answer
     deps.stderr('Login do GitHub inválido. Use só letras, números e hífens.')
   }
-  throw new CliError(`Login do GitHub de ${peerHandle} não informado. O pareamento já existe no relay; rode o pareamento de novo para gravar o par.`)
+  throw new CliError(`Login do GitHub de ${peerHandle} não informado. O pareamento já existe no relay, mas não foi gravado aqui. Rode \`agentlink unpair ${peerHandle}\` e refaça o pareamento.`)
 }
 
 export async function rememberPeer(deps: Deps, session: Session, peer: PublicIdentity): Promise<void> {

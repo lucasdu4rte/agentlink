@@ -19,6 +19,7 @@ export {
 } from './relay-connection'
 
 export const INVITE_HEADER = 'x-agentlink-invite'
+export const REQUEST_TIMEOUT_MS = 10_000
 
 export type SocketFactory = (url: string, headers: Record<string, string>) => RelaySocket
 
@@ -40,6 +41,7 @@ export interface RelayClientOptions {
   now?: () => Date
   createSocket?: SocketFactory
   timers?: Timers
+  requestTimeoutMs?: number
 }
 
 export interface MailboxStatus {
@@ -75,12 +77,14 @@ export class RelayClient {
   private readonly now: () => Date
   private readonly createSocket: SocketFactory
   private readonly timers: Timers
+  private readonly requestTimeoutMs: number
 
   constructor(private readonly options: RelayClientOptions) {
     this.fetchImpl = options.fetch ?? globalThis.fetch
     this.now = options.now ?? (() => new Date())
     this.createSocket = options.createSocket ?? openWebSocket
     this.timers = options.timers ?? systemTimers
+    this.requestTimeoutMs = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS
   }
 
   async register(inviteSecret: string): Promise<void> {
@@ -178,6 +182,7 @@ export class RelayClient {
         method,
         headers: { ...contentHeaders, ...headers, ...authHeaders },
         ...(body === '' ? {} : { body }),
+        signal: AbortSignal.timeout(this.requestTimeoutMs),
       })
     } catch {
       throw new RelayError(0, 'unreachable')

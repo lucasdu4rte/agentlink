@@ -6,7 +6,13 @@ import { parseCommand, requirePositionals } from './args'
 import { openSession, type Session } from './session'
 
 const USAGE = 'Uso: agentlink status'
-const STATES: MessageState[] = ['pending', 'processing', 'done', 'failed', 'unsupported']
+const STATE_LABELS: Record<MessageState, string> = {
+  pending: 'pendentes',
+  processing: 'em processamento',
+  done: 'concluídas',
+  failed: 'com falha',
+  unsupported: 'não suportadas',
+}
 
 async function describeConnection(session: Session): Promise<string> {
   try {
@@ -32,5 +38,7 @@ export async function status(args: string[], deps: Deps): Promise<void> {
   deps.stdout(peers.length === 0 ? 'Pares: nenhum' : 'Pares:')
   for (const [handle, peer] of peers) deps.stdout(`  ${handle} (GitHub: ${peer.githubLogin})`)
   deps.stdout('Mensagens locais:')
-  for (const state of STATES) deps.stdout(`  ${state}: ${messages.filter((message) => message.state === state).length}`)
+  for (const [state, label] of Object.entries(STATE_LABELS)) {
+    deps.stdout(`  ${label}: ${messages.filter((message) => message.state === state).length}`)
+  }
 }

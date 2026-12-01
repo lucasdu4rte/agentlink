@@ -7,6 +7,8 @@ import { parseCommand, requirePositionals } from './args'
 
 const USAGE = 'Uso: agentlink init <apelido> --relay <url>'
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+
 function normalizeRelayUrl(value: string | undefined): string {
   if (value === undefined) throw new UsageError(`Falta a opção --relay.\n${USAGE}`)
   let url: URL
@@ -16,6 +18,9 @@ function normalizeRelayUrl(value: string | undefined): string {
     throw new UsageError(`URL do relay inválida: ${value}`)
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new UsageError(`URL do relay inválida: ${value}`)
+  if (url.protocol === 'http:' && !LOOPBACK_HOSTS.has(url.hostname)) {
+    throw new UsageError(`O relay deve usar https (http só é aceito em localhost): ${value}`)
+  }
   return url.origin
 }
 
