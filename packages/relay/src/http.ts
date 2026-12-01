@@ -92,3 +92,9 @@ export async function authenticate(request: Request, env: Env, body: string): Pr
   if (verdict.ok) return { ok: true, signer: handle }
   return { ok: false, response: failure(verdict.reason, 401) }
 }
+
+export async function rejectUnlessOwner(request: Request, env: Env, handle: string): Promise<Response | null> {
+  const auth = await authenticate(request, env, await request.text())
+  if (!auth.ok) return auth.response
+  return auth.signer === handle ? null : failure('forbidden', 403)
+}

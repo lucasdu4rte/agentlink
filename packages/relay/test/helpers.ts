@@ -7,7 +7,7 @@ export const ADMIN = 'test-admin-secret'
 
 export const relay = (path: string, init: RequestInit = {}) => exports.default.fetch(new Request(`https://relay.test${path}`, init))
 
-export function register(handle: string, keys: DeviceKeys, invite: string | null = INVITE) {
+function register(handle: string, keys: DeviceKeys, invite: string | null = INVITE) {
   return relay('/v1/mailboxes', {
     method: 'POST',
     headers: invite === null ? {} : { 'x-agentlink-invite': invite },

@@ -175,10 +175,13 @@ describe('mailbox registration and auth', () => {
     const broken = { ...env, MAILBOX: undefined as unknown as Env['MAILBOX'] }
     const body = JSON.stringify(toPublicIdentity('alice', generateDeviceKeys()))
 
-    const response = await worker.fetch(new Request('https://relay.test/v1/mailboxes', { method: 'POST', headers: { 'x-agentlink-invite': INVITE }, body }), broken)
-    expect(response.status).toBe(500)
-    expect(await response.json()).toEqual({ error: 'internal' })
-    expect(consoleError).toHaveBeenCalledOnce()
-    consoleError.mockRestore()
+    try {
+      const response = await worker.fetch(new Request('https://relay.test/v1/mailboxes', { method: 'POST', headers: { 'x-agentlink-invite': INVITE }, body }), broken)
+      expect(response.status).toBe(500)
+      expect(await response.json()).toEqual({ error: 'internal' })
+      expect(consoleError).toHaveBeenCalledOnce()
+    } finally {
+      consoleError.mockRestore()
+    }
   })
 })

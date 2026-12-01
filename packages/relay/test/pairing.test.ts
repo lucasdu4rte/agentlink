@@ -161,6 +161,15 @@ describe('pairing codes and peer lists', () => {
     expect(remaining.map((peer) => peer.handle)).toEqual(['carol'])
   })
 
+  test('adding yourself as a peer is rejected with 400 invalid-request', async () => {
+    const alice = await party('alice')
+
+    const response = await call(alice, 'PUT', '/v1/mailboxes/alice/peers/alice')
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ error: 'invalid-request' })
+    expect(await peersOf(alice)).toEqual([])
+  })
+
   test('the full flow pairs both sides', async () => {
     const [alice, bob] = [await party('alice'), await party('bob')]
     const code = await createCode(alice)
