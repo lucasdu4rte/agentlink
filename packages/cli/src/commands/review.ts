@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { AGENT_CONTEXT_ENV } from '../config'
 import type { Deps } from '../deps'
 import { CliError, UsageError } from '../errors'
 import { openMessaging } from '../inbound'
@@ -29,6 +30,9 @@ async function submit(args: string[], deps: Deps): Promise<void> {
     throw new UsageError(`Informe exatamente um entre --approve e --comment.\n${SUBMIT_USAGE}`)
   }
   const bodyFile = values['body-file']
+  if (bodyFile !== undefined && deps.env[AGENT_CONTEXT_ENV] === '1') {
+    throw new CliError('O agente revisor deve usar --body; --body-file não é permitido.')
+  }
   if ((values.body === undefined) === (bodyFile === undefined)) {
     throw new UsageError(`Informe exatamente um entre --body e --body-file.\n${SUBMIT_USAGE}`)
   }

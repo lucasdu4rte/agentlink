@@ -134,3 +134,16 @@ test('review show and review submit still work in the agent context', async () =
   expect(lucas.stderr).toEqual([])
   expect(lucas.github.reviews).toHaveLength(1)
 })
+
+test('review submit refuses --body-file from the agent context without reading it', async () => {
+  lucas.github.addPr(pullRequest({ baseRefName: 'dev' }))
+  const id = await heldRequest()
+  await startReview(await openMessaging(lucas.deps), id)
+  enterAgentContext()
+
+  expect(await lucas.run('review', 'submit', id, '--approve', '--body-file', '/nonexistent/body.md')).toBe(1)
+
+  expect(lucas.stderr).toEqual(['O agente revisor deve usar --body; --body-file não é permitido.'])
+  expect(lucas.github.reviews).toEqual([])
+  expect((await lucas.deps.store()).get(id)?.state).toBe('processing')
+})
