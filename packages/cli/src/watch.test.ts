@@ -11,7 +11,7 @@ import { GitHubError } from './github'
 import { acquireLock } from './lock'
 import type { PullRequestInfo } from './github'
 import { openMessaging, sendPayload } from './inbound'
-import { startReview, submitReview } from './review-submit'
+import { startReview } from './review-submit'
 import type { RunnerProcess } from './runner'
 import { ALREADY_RUNNING_MESSAGE, REPLACED_MESSAGE, STOPPING_MESSAGE, watch } from './watch'
 
@@ -80,6 +80,17 @@ async function openedReplies(): Promise<Payload[]> {
   })
 }
 
+const APPROVE_VERDICT = JSON.stringify({ verdict: 'approve', body: 'ok' })
+
+function textStream(text: string): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(text))
+      controller.close()
+    },
+  })
+}
+
 function gatedRunner(exitCode = 0): { release(): void; started(): number } {
   let started = 0
   const gates: (() => void)[] = []
@@ -111,7 +122,7 @@ test('on start, interrupted first-attempt reviews run again', async () => {
   startWatch()
   await until(() => lucas.spawned.length === 1, 'the interrupted review to run again')
 
-  expect(lucas.spawned[0]?.options.env.AGENTLINK_AGENT_REQUEST).toBe(id)
+  expect(lucas.spawned[0]?.options.stdin).toContain(PR_URL)
 })
 
 test('on start, twice-interrupted reviews are failed and replied', async () => {
@@ -160,7 +171,7 @@ test('a held request is not enqueued until released', async () => {
   await timers.advance(15_000)
   await until(() => lucas.spawned.length === 1, 'the released request to run')
 
-  expect(lucas.spawned[0]?.options.env.AGENTLINK_AGENT_REQUEST).toBe(held!.id)
+  expect(lucas.spawned[0]?.options.stdin).toContain(PR_URL)
 })
 
 test('a request released before the watch starts runs on start', async () => {
@@ -285,7 +296,7 @@ test('the run command executes the review in the foreground when no watch holds 
 
   expect(lucas.stdout).toContain(`Pedido ${id} liberado. Executando a revisão agora.`)
   expect(lucas.spawned).toHaveLength(1)
-  expect(lucas.spawned[0]?.options.env.AGENTLINK_AGENT_REQUEST).toBe(id)
+  expect(lucas.spawned[0]?.options.stdin).toContain(PR_URL)
   expect(acquireLock(lucas.deps.configDir)).not.toBeNull()
 })
 
@@ -346,7 +357,7 @@ test('Ctrl+C while a review runs does not fail it; the next watch runs it again'
   }
   startWatch()
   await until(() => lucas.spawned.length === spawnedBefore + 1, 'the interrupted review to run again')
-  expect(lucas.spawned.at(-1)?.options.env.AGENTLINK_AGENT_REQUEST).toBe(request!.id)
+  expect(lucas.spawned.at(-1)?.options.stdin).toContain(PR_URL)
 })
 
 test('watch before init tells the user to run agentlink init', async () => {
@@ -390,12 +401,7 @@ test('scans stay silent about requests that are merely held', async () => {
 test('run in the foreground exits 0 when the review was submitted', async () => {
   lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
   const id = await receiveUnprocessed()
-  lucas.deps.spawnRunner = () => {
-    const exited = openMessaging(lucas.deps)
-      .then((messaging) => submitReview(messaging, { id, event: 'APPROVE', body: 'ok' }))
-      .then(() => 0)
-    return { exited, kill: () => {} }
-  }
+  lucas.deps.spawnRunner = () => ({ exited: Promise.resolve(0), kill: () => {}, stdout: textStream(APPROVE_VERDICT) })
 
   expect(await lucas.run('run', id)).toBe(0)
   expect((await store()).get(id)?.state).toBe('done')
@@ -443,7 +449,7 @@ test('a held request survives a github outage during the scan and can be release
   expect(await lucas.run('run', id)).toBe(0)
   await timers.advance(15_000)
   await until(() => lucas.spawned.length === 1, 'the released request to run')
-  expect(lucas.spawned[0]?.options.env.AGENTLINK_AGENT_REQUEST).toBe(id)
+  expect(lucas.spawned[0]?.options.stdin).toContain(PR_URL)
 })
 
 test('an automatic request hit by a transient github failure is retried on a later scan', async () => {
@@ -460,7 +466,7 @@ test('an automatic request hit by a transient github failure is retried on a lat
   github.failure = null
   await timers.advance(15_000)
   await until(() => lucas.spawned.length === 1, 'the retried review to start')
-  expect(lucas.spawned[0]?.options.env.AGENTLINK_AGENT_REQUEST).toBe(id)
+  expect(lucas.spawned[0]?.options.stdin).toContain(PR_URL)
 })
 
 test('the github outage notice is printed once per watch run, however many scans fail', async () => {
@@ -512,7 +518,7 @@ test('a pull request that is not found still fails the request and tells the aut
 test('the first stop signal announces the wait and the second one exits at once leaving the request processing', async () => {
   const kills: (string | undefined)[] = []
   lucas.deps.spawnRunner = () => {
-    lucas.spawned.push({ command: [], options: { env: {}, cwd: '' } })
+    lucas.spawned.push({ command: [], options: { env: {}, cwd: '', stdin: '' } })
     return { exited: new Promise<number>(() => {}), kill: (signal) => void kills.push(signal) }
   }
   const handlers: (() => void)[] = []
@@ -571,13 +577,8 @@ test('run in the foreground tells the owner when the PR changed and the request 
   lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
   const id = await receiveUnprocessed()
   lucas.deps.spawnRunner = () => {
-    const exited = (async () => {
-      lucas.github.addPr(pullRequest({ baseRefName: 'production', headRefOid: 'def' }))
-      const messaging = await openMessaging(lucas.deps)
-      await submitReview(messaging, { id, event: 'APPROVE', body: 'ok' })
-      return 0
-    })()
-    return { exited, kill: () => {} }
+    lucas.github.addPr(pullRequest({ baseRefName: 'production', headRefOid: 'def' }))
+    return { exited: Promise.resolve(0), kill: () => {}, stdout: textStream(APPROVE_VERDICT) }
   }
 
   expect(await lucas.run('run', id)).toBe(1)

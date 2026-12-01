@@ -146,8 +146,72 @@ test('the token is cached per instance', async () => {
   const github = createGitHub({ exec })
   await github.viewPr(URL)
   await github.viewPr(URL)
-  expect(await github.token()).toBe(TOKEN)
   expect(calls.filter((call) => call.args[0] === 'auth')).toHaveLength(1)
+  expect(calls.filter((call) => call.args[0] === 'pr').map((call) => call.env)).toEqual([{ GH_TOKEN: TOKEN }, { GH_TOKEN: TOKEN }])
+})
+
+test('the GitHub client never hands out the token', () => {
+  expect(Object.keys(createGitHub({ exec: ghFake().exec })).sort()).toEqual(['reviewMaterial', 'submitReview', 'viewPr'])
+})
+
+const DIFF = 'diff --git a/x.ts b/x.ts\n-old\n+new\n'
+
+function materialFake(view: string = JSON.stringify({ title: 'Corrige x', body: 'Descrição' }), diff: ExecResult = ok(DIFF)) {
+  return scripted((call) => {
+    if (call.args[0] === 'auth') return ok(`${TOKEN}\n`)
+    if (call.args[1] === 'view') return ok(view)
+    return diff
+  })
+}
+
+test('reviewMaterial reads the title and body with gh pr view and the diff with gh pr diff, on the canonical URL', async () => {
+  const { exec, calls } = materialFake()
+
+  expect(await createGitHub({ exec }).reviewMaterial(`${URL}/files`)).toEqual({ title: 'Corrige x', body: 'Descrição', diff: DIFF })
+
+  expect(calls.slice(1).map((call) => call.args)).toEqual([
+    ['pr', 'view', URL, '--json', 'title,body'],
+    ['pr', 'diff', URL, '--color', 'never'],
+  ])
+  expect(calls.slice(1).map((call) => call.env)).toEqual([{ GH_TOKEN: TOKEN }, { GH_TOKEN: TOKEN }])
+})
+
+test('reviewMaterial accepts an empty description', async () => {
+  const { exec } = materialFake(JSON.stringify({ title: 'Corrige x', body: '' }))
+
+  expect((await createGitHub({ exec }).reviewMaterial(URL)).body).toBe('')
+})
+
+test.each([
+  ['not json', 'oops'],
+  ['a missing title', JSON.stringify({ body: 'x' })],
+  ['a non-string body', JSON.stringify({ title: 'x', body: null })],
+])('reviewMaterial with %s from gh pr view is a failed error', async (_name, view) => {
+  const { exec } = materialFake(view)
+
+  const error = await createGitHub({ exec }).reviewMaterial(URL).catch((e) => e)
+
+  expect(error).toBeInstanceOf(GitHubError)
+  expect(error.code).toBe('failed')
+})
+
+test('a failing gh pr diff is a GitHubError that never leaks the token', async () => {
+  const { exec } = materialFake(undefined, { code: 1, stdout: '', stderr: `HTTP 406: diff too large ${TOKEN}` })
+
+  const error = await createGitHub({ exec }).reviewMaterial(URL).catch((e) => e)
+
+  expect(error).toBeInstanceOf(GitHubError)
+  expect(error.code).toBe('failed')
+  expect(error.message).not.toContain(TOKEN)
+})
+
+test('reviewMaterial of an invalid URL is not-found and never reaches gh', async () => {
+  const { exec, calls } = materialFake()
+
+  const error = await createGitHub({ exec }).reviewMaterial('https://evil.example/labflix/api/pull/42').catch((e) => e)
+
+  expect(error.code).toBe('not-found')
+  expect(calls).toEqual([])
 })
 
 test('the token never appears on a command line', async () => {

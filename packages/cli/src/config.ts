@@ -17,13 +17,27 @@ export interface Config {
   github: { ghUser?: string; allowedOrgs: string[]; requireChecks: boolean }
   peers: Record<string, PeerConfig>
   modes: { default: Mode } & Record<string, Mode>
-  runner: { command: string[] }
+  runner: { command?: string[] }
 }
 
 export const AGENT_CONTEXT_ENV = 'AGENTLINK_AGENT_CONTEXT'
 export const AGENT_REQUEST_ENV = 'AGENTLINK_AGENT_REQUEST'
 
-export const DEFAULT_RUNNER_COMMAND = [
+export const DEFAULT_RUNNER_COMMAND: readonly string[] = [
+  'claude',
+  '-p',
+  '--tools',
+  '',
+  '--strict-mcp-config',
+  '--setting-sources',
+  '',
+  '--disable-slash-commands',
+  '--no-session-persistence',
+  '--output-format',
+  'text',
+]
+
+const LEGACY_DEFAULT_RUNNER_COMMAND: readonly string[] = [
   'claude',
   '-p',
   '/pr-review-exchange process {id}',
@@ -51,8 +65,16 @@ export function defaultConfig(handle: string, relayUrl: string): Config {
     github: { allowedOrgs: [], requireChecks: false },
     peers: {},
     modes: { default: 'auto', production: 'manual' },
-    runner: { command: [...DEFAULT_RUNNER_COMMAND] },
+    runner: {},
   }
+}
+
+export function runnerCommand(config: Config): string[] {
+  return [...(config.runner.command ?? DEFAULT_RUNNER_COMMAND)]
+}
+
+function isLegacyDefault(command: string[]): boolean {
+  return command.length === LEGACY_DEFAULT_RUNNER_COMMAND.length && command.every((part, index) => part === LEGACY_DEFAULT_RUNNER_COMMAND[index])
 }
 
 export function modeFor(config: Config, baseBranch: string): Mode {
@@ -110,7 +132,7 @@ function toFile(config: Config) {
       ]),
     ),
     modes: config.modes,
-    runner: config.runner,
+    ...(config.runner.command === undefined ? {} : { runner: { command: config.runner.command } }),
   }
 }
 
@@ -141,6 +163,7 @@ function fromFile(path: string, raw: unknown): Config {
   const peers = table(root.peers, 'peers', true)
 
   const defaults = defaultConfig('', '')
+  const command = runner.command === undefined ? undefined : strings(runner.command, 'runner.command')
   return {
     handle: text(root.handle, 'handle'),
     relayUrl: text(root.relay_url, 'relay_url'),
@@ -166,8 +189,6 @@ function fromFile(path: string, raw: unknown): Config {
       ...Object.fromEntries(Object.entries(modes).map(([branch, value]) => [branch, mode(value, `modes.${branch}`)])),
       default: modes.default === undefined ? defaults.modes.default : mode(modes.default, 'modes.default'),
     },
-    runner: {
-      command: runner.command === undefined ? defaults.runner.command : strings(runner.command, 'runner.command'),
-    },
+    runner: command === undefined || isLegacyDefault(command) ? {} : { command },
   }
 }

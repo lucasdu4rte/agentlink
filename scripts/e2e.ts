@@ -15,6 +15,9 @@ const ADMIN_SECRET = 'e2e-admin-secret'
 const REVIEW_TIMEOUT_MS = 10_000
 const ORG = 'labflix'
 const FOREIGN_COMMAND_REFUSAL = 'Este comando não pode ser executado pelo agente revisor.'
+const LEAK_CANARY = 'e2e-token-that-must-not-reach-the-runner'
+const TOKEN_ENV = { GH_TOKEN: LEAK_CANARY, GITHUB_TOKEN: LEAK_CANARY }
+const FAKE_DIFF = 'diff --git a/src/app.ts b/src/app.ts\n-const total = 1\n+const total = 2'
 const LEAKED_SECRET_FILES_SKIPPED = ['config.toml']
 
 class AssertionFailure extends Error {}
@@ -137,9 +140,9 @@ async function main(): Promise<void> {
     return { code, stdout, stderr }
   }
 
-  const background = (side: Side, args: string[]): Background => {
+  const background = (side: Side, args: string[], extraEnv: Record<string, string> = {}): Background => {
     const chunks: string[] = []
-    const child = Bun.spawn([binary, ...args], { env: envFor(side), stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
+    const child = Bun.spawn([binary, ...args], { env: envFor(side, extraEnv), stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
     collect(child.stdout, chunks)
     collect(child.stderr, chunks)
     const handle: Background = {
@@ -245,20 +248,22 @@ async function main(): Promise<void> {
   const luisFingerprint = fingerprintOf(joined.stdout)
   check('both sides print the same fingerprint', lucasFingerprint !== undefined && lucasFingerprint === luisFingerprint, `${lucasFingerprint} vs ${luisFingerprint}`)
 
+  const runnerRecords = join(workspace, 'runner-records.jsonl')
+  const approvingRunner = [process.execPath, FAKE_RUNNER, 'approve', runnerRecords]
+  const useRunner = (command: string[]): void => saveConfig(homes.luis, { ...loadConfig(homes.luis), runner: { command } })
   const luisConfig = loadConfig(homes.luis)
-  saveConfig(homes.luis, {
-    ...luisConfig,
-    github: { ...luisConfig.github, allowedOrgs: [ORG] },
-    runner: { command: [process.execPath, FAKE_RUNNER, 'approve', binary, '{id}'] },
-  })
+  saveConfig(homes.luis, { ...luisConfig, github: { ...luisConfig.github, allowedOrgs: [ORG] }, runner: { command: approvingRunner } })
+  const runnerRuns = (): Array<{ tokens: string[]; agentVariables: string[]; cwdEntries: string[]; prompt: string }> =>
+    existsSync(runnerRecords) ? readFileSync(runnerRecords, 'utf8').split('\n').filter((line) => line !== '').map((line) => JSON.parse(line)) : []
   const headOf = (number: number): string => String(number).padStart(40, 'a')
   addPr(101, { author: 'lucas-gh', baseRefName: 'dev', headRefOid: headOf(101) })
   addPr(102, { author: 'lucas-gh', baseRefName: 'production', headRefOid: headOf(102) })
   addPr(103, { author: 'mallory', baseRefName: 'dev', headRefOid: headOf(103) })
   addPr(104, { author: 'lucas-gh', baseRefName: 'dev', headRefOid: headOf(104) })
+  addPr(105, { author: 'lucas-gh', baseRefName: 'dev', headRefOid: headOf(105) })
 
   console.log('2. automatic review while the watch runs')
-  let watching = background('luis', ['watch'])
+  let watching = background('luis', ['watch'], TOKEN_ENV)
   await waitFor('the watch to connect', () => (watching.output().includes('Conectado ao relay como luis') ? true : undefined), 15_000)
   const firstId = await sendRequest(101)
   const approval = await waitFor(
@@ -268,6 +273,11 @@ async function main(): Promise<void> {
   )
   check('the watch publishes an APPROVE bound to the head commit', approval.commit_id === headOf(101), JSON.stringify(approval))
   check('the approval carries the agent prefix', String(approval.body).startsWith('[review por agente]'), String(approval.body))
+  const [firstRun] = runnerRuns()
+  check('the runner got the PR data on stdin', firstRun !== undefined && firstRun.prompt.includes(prUrl(101)) && firstRun.prompt.includes(FAKE_DIFF), JSON.stringify(firstRun))
+  check('the runner environment has no GH_TOKEN or GITHUB_TOKEN', firstRun?.tokens.length === 0 && !JSON.stringify(firstRun).includes(LEAK_CANARY), JSON.stringify(firstRun?.tokens))
+  check('the runner environment has no agent-context variables', firstRun?.agentVariables.length === 0, JSON.stringify(firstRun?.agentVariables))
+  check('the runner starts in an empty directory', firstRun?.cwdEntries.length === 0, JSON.stringify(firstRun?.cwdEntries))
 
   console.log('3. history on the sender')
   const resultSeen = await waitFor(
@@ -304,6 +314,28 @@ async function main(): Promise<void> {
   check('lucas receives failed with the policy reason', failedBack.summary === 'autor do PR não é o par que enviou', failedBack.summary)
   check('no review was published for the rejected PR', reviewCalls(103).length === 0)
 
+  console.log('   runner output in an unexpected format')
+  useRunner([process.execPath, FAKE_RUNNER, 'garbage'])
+  const garbageId = await sendRequest(105)
+  const garbageRow = await waitFor(
+    'luis to fail the request with unreadable runner output',
+    async () => (await history('luis')).find((row) => row.id === garbageId && row.state === 'failed'),
+    REVIEW_TIMEOUT_MS,
+  )
+  check('luis records the format failure', garbageRow.error === 'unexpected reviewer output', garbageRow.error)
+  const garbageReply = await waitFor(
+    'lucas to receive the format failure',
+    async () => {
+      await agentlink('lucas', ['inbox', '--json'])
+      return (await history('lucas')).find((row) => row.type === 'review-result' && row.prUrl === prUrl(105))
+    },
+    REVIEW_TIMEOUT_MS,
+    500,
+  )
+  check('lucas receives failed with the format message', garbageReply.status === 'failed' && garbageReply.summary === 'resposta do revisor em formato inesperado', JSON.stringify(garbageReply))
+  check('nothing was published for the unreadable verdict', reviewCalls(105).length === 0)
+  useRunner(approvingRunner)
+
   console.log('4. manual release for production')
   const productionId = await sendRequest(102)
   await waitFor('the held notice', () => (watching.output().includes(`Aguardando liberação: agentlink run ${productionId}`) ? true : undefined), REVIEW_TIMEOUT_MS)
@@ -311,7 +343,7 @@ async function main(): Promise<void> {
   check('the production request stays pending on luis', held?.state === 'pending', JSON.stringify(held))
   check('no review was published before the release', reviewCalls(102).length === 0)
 
-  console.log('   confinement of the review agent')
+  console.log('   agent-context gate (defense in depth)')
   const historyBeforeProbe = JSON.stringify(await history('luis'))
   const child = Bun.spawn([process.execPath, FAKE_RUNNER, 'probe', binary, firstId, productionId], {
     env: envFor('luis', { AGENTLINK_AGENT_CONTEXT: '1', AGENTLINK_AGENT_REQUEST: firstId }),
@@ -331,7 +363,7 @@ async function main(): Promise<void> {
   check('the probe made no GitHub review call', ghCalls().filter((call) => call.kind === 'api').length === reviewCalls(101).length)
 
   await watching.stop()
-  const released = await agentlink('luis', ['run', productionId])
+  const released = await agentlink('luis', ['run', productionId], { env: TOKEN_ENV })
   check('agentlink run releases and reviews in the foreground', released.code === 0, released.stdout + released.stderr)
   const productionApproval = reviewCalls(102).find((call) => call.event === 'APPROVE')
   check('the released review is an APPROVE for the released commit', productionApproval?.commit_id === headOf(102), JSON.stringify(productionApproval))
@@ -342,7 +374,7 @@ async function main(): Promise<void> {
   const waiting = await agentlink('luis', ['status'])
   check('the request waits on the relay', /1 mensagem\(ns\) aguardando no relay/.test(waiting.stdout), waiting.stdout)
   check('nothing was reviewed meanwhile', reviewCalls(104).length === 0)
-  watching = background('luis', ['watch'])
+  watching = background('luis', ['watch'], TOKEN_ENV)
   const lateApproval = await waitFor('the late APPROVE review', () => reviewCalls(104).find((call) => call.event === 'APPROVE'), REVIEW_TIMEOUT_MS)
   check('the review happens once the watch starts', lateApproval.commit_id === headOf(104), JSON.stringify(lateApproval))
   await waitFor(
@@ -351,6 +383,8 @@ async function main(): Promise<void> {
     REVIEW_TIMEOUT_MS,
   )
   await watching.stop()
+  const runs = runnerRuns()
+  check('every runner run (watch and run) got no GitHub token', runs.length === 3 && runs.every((run) => run.tokens.length === 0), JSON.stringify(runs.map((run) => run.tokens)))
 
   console.log('7. relay mailbox is empty')
   const luisKeys = await loadDeviceKeys(createSecretStore({ AGENTLINK_HOME: homes.luis, AGENTLINK_SECRET_STORE: 'file' }))

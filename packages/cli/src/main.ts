@@ -58,8 +58,8 @@ function lazyGitHub(create: () => GitHub): GitHub {
   const current = () => (instance ??= create())
   return {
     viewPr: (prUrl) => current().viewPr(prUrl),
+    reviewMaterial: (prUrl) => current().reviewMaterial(prUrl),
     submitReview: (input) => current().submitReview(input),
-    token: () => current().token(),
   }
 }
 

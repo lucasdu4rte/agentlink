@@ -25,10 +25,16 @@ export class GitHubError extends Error {
   }
 }
 
+export interface ReviewMaterial {
+  title: string
+  body: string
+  diff: string
+}
+
 export interface GitHub {
   viewPr(prUrl: string): Promise<PullRequestInfo>
+  reviewMaterial(prUrl: string): Promise<ReviewMaterial>
   submitReview(input: { pr: PullRequestInfo; event: 'APPROVE' | 'COMMENT'; body: string }): Promise<void>
-  token(): Promise<string>
 }
 
 export interface ExecOptions {
@@ -119,11 +125,23 @@ export function createGitHub(options: GitHubOptions = {}): GitHub {
     throw classifyFailure(result.stderr.replaceAll(secret, '***'))
   }
 
-  async function viewPr(prUrl: string): Promise<PullRequestInfo> {
+  function requestedPr(prUrl: string) {
     const requested = parsePrUrl(prUrl)
     if (requested === null) throw new GitHubError('not-found', 'invalid pull request URL')
+    return requested
+  }
+
+  async function viewPr(prUrl: string): Promise<PullRequestInfo> {
+    const requested = requestedPr(prUrl)
     const stdout = await authenticated(['pr', 'view', requested.canonicalUrl, '--json', PR_FIELDS])
     return toPullRequestInfo(stdout, requested)
+  }
+
+  async function reviewMaterial(prUrl: string): Promise<ReviewMaterial> {
+    const { canonicalUrl } = requestedPr(prUrl)
+    const description = toDescription(await authenticated(['pr', 'view', canonicalUrl, '--json', 'title,body']))
+    const diff = await authenticated(['pr', 'diff', canonicalUrl, '--color', 'never'])
+    return { ...description, diff }
   }
 
   async function submitReview(input: { pr: PullRequestInfo; event: 'APPROVE' | 'COMMENT'; body: string }): Promise<void> {
@@ -133,7 +151,7 @@ export function createGitHub(options: GitHubOptions = {}): GitHub {
     await authenticated(['api', '--method', 'POST', endpoint, '--input', '-'], payload)
   }
 
-  return { viewPr, submitReview, token }
+  return { viewPr, reviewMaterial, submitReview }
 }
 
 function classifyFailure(stderr: string): GitHubError {
@@ -146,6 +164,18 @@ function classifyFailure(stderr: string): GitHubError {
     return new GitHubError('not-found', 'pull request not found or not accessible')
   }
   return new GitHubError('failed', text === '' ? 'GitHub CLI failed' : `GitHub CLI failed: ${text}`)
+}
+
+function toDescription(stdout: string): Pick<ReviewMaterial, 'title' | 'body'> {
+  const malformed = () => new GitHubError('failed', 'unexpected response from the GitHub CLI')
+  let data: { title?: unknown; body?: unknown } | null
+  try {
+    data = JSON.parse(stdout) as { title?: unknown; body?: unknown } | null
+  } catch {
+    throw malformed()
+  }
+  if (typeof data?.title !== 'string' || typeof data.body !== 'string') throw malformed()
+  return { title: data.title, body: data.body }
 }
 
 interface RequestedPr {

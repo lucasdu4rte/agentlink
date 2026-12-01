@@ -19,15 +19,36 @@ function fail(message: string): never {
   process.exit(1)
 }
 
-function viewPr(url: string | undefined): void {
+const DEFAULT_DIFF = 'diff --git a/src/app.ts b/src/app.ts\n-const total = 1\n+const total = 2'
+
+function loadPr(url: string | undefined): { owner: string; repo: string; number: string; pr: Record<string, unknown> } {
   const match = url === undefined ? null : PR_URL.exec(url)
   if (url === undefined || match === null) fail('Could not resolve to a PullRequest')
-  const [, owner, repo, number] = match
+  const [, owner, repo, number] = match as unknown as [string, string, string, string]
   const fixture = join(stateDir!, 'prs', `${number}.json`)
   if (!existsSync(fixture)) fail('Could not resolve to a PullRequest with the number')
-  const pr = JSON.parse(readFileSync(fixture, 'utf8')) as Record<string, unknown>
+  return { owner, repo, number, pr: JSON.parse(readFileSync(fixture, 'utf8')) as Record<string, unknown> }
+}
+
+function viewPr(url: string | undefined): void {
+  const { owner, repo, number, pr } = loadPr(url)
   record({ kind: 'pr-view', url })
-  console.log(JSON.stringify({ ...pr, number: Number(number), url: `https://github.com/${owner}/${repo}/pull/${number}`, author: { login: pr.author } }))
+  console.log(
+    JSON.stringify({
+      title: `PR ${number}`,
+      body: 'Descrição do PR',
+      ...pr,
+      number: Number(number),
+      url: `https://github.com/${owner}/${repo}/pull/${number}`,
+      author: { login: pr.author },
+    }),
+  )
+}
+
+function diffPr(url: string | undefined): void {
+  const { pr } = loadPr(url)
+  record({ kind: 'pr-diff', url })
+  console.log(typeof pr.diff === 'string' ? pr.diff : DEFAULT_DIFF)
 }
 
 async function api(args: string[]): Promise<void> {
@@ -43,6 +64,8 @@ if (command === 'auth' && subcommand === 'token') {
   console.log('fake-gh-token')
 } else if (command === 'pr' && subcommand === 'view') {
   viewPr(rest[0])
+} else if (command === 'pr' && subcommand === 'diff') {
+  diffPr(rest[0])
 } else if (command === 'api') {
   await api([subcommand ?? '', ...rest])
 } else {

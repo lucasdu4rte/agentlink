@@ -35,7 +35,7 @@ bun run build
 
 Gera `dist/agentlink-darwin-arm64`, `dist/agentlink-darwin-x64` e `dist/agentlink-windows-x64.exe`. Copie o binário da plataforma para uma pasta do `PATH` como `agentlink` (`agentlink.exe` no Windows).
 
-Requisitos na máquina: [`gh`](https://cli.github.com) autenticado com a conta que revisa e o Claude Code (`claude`). Instale a skill com:
+Requisitos na máquina: [`gh`](https://cli.github.com) autenticado com a conta que revisa e o Claude Code (`claude`). A skill serve à sessão interativa (pedir revisão, consultar, liberar ou recusar pedidos); a revisão dos pedidos recebidos não depende dela. Instale com:
 
 ```sh
 agentlink skill install
@@ -85,16 +85,11 @@ default = "auto"
 production = "manual"
 # release = "ignore"
 
-[runner]
-command = [
-  "claude", "-p", "/pr-review-exchange process {id}",
-  "--allowedTools",
-  "Bash(agentlink review show:*)",
-  "Bash(agentlink review submit:*)",
-  "Bash(gh pr view:*)",
-  "Bash(gh pr diff:*)",
-]
+# [runner]
+# command = ["meu-revisor", "--opcao"]   # opcional; sem esta tabela vale o padrão embutido
 ```
+
+O comando do revisor só fica no arquivo se você o definir. Sem ele, vale o padrão embutido (veja [Confinamento do agente revisor](#confinamento-do-agente-revisor)). Um `config.toml` gravado por uma versão anterior com o antigo padrão (`/pr-review-exchange process {id}` com `--allowedTools`) é tratado como "não definido". Um comando próprio recebe o prompt no stdin e deve imprimir só o JSON do veredito.
 
 ### Modos por branch de destino
 
@@ -116,7 +111,7 @@ A branch de destino é a chave em `[modes]`; as que não aparecem usam `default`
 | `inbox [--json]` | recebe mensagens e lista as pendentes |
 | `history [--peer] [--since] [--json]` | mensagens enviadas e recebidas, com status e resumo dos resultados |
 | `ack <id>` | marca uma mensagem local como concluída |
-| `review show <id>` / `review submit <id> (--approve\|--comment) --body <texto>` | usados pelo agente revisor |
+| `review show <id>` / `review submit <id> (--approve\|--comment) --body <texto>` | uso manual; o `watch` e o `run` publicam sozinhos |
 | `run <id>` | libera um pedido manual; sem `watch` ativo, executa a revisão |
 | `decline <id>` | recusa um pedido e avisa o autor |
 | `watch` | recebe pedidos e revisa um de cada vez (Ctrl+C encerra) |
@@ -125,9 +120,29 @@ A branch de destino é a chave em `[modes]`; as que não aparecem usam `default`
 
 Códigos de saída: `0` ok, `1` erro, `2` uso incorreto, `3` revisão desatualizada (o PR recebeu commits novos).
 
+## Confinamento do agente revisor
+
+O agente que revisa não tem ferramentas nem token. Para cada pedido, o próprio CLI:
+
+1. confere a política (`startReview`) e guarda o commit do PR;
+2. busca com o `gh`, usando o token só no processo filho do `gh`, o título e a descrição (`gh pr view --json title,body`) e o diff (`gh pr diff`). Diff acima de 200 KB não é enviado: o pedido falha com a resposta `diff grande demais para revisão automática`;
+3. monta um prompt em pt-BR: primeiro as instruções fixas, depois a URL, o título, a descrição e o diff, cada um entre marcadores aleatórios gerados a cada execução (`<<<DADOS-<hex>` … `DADOS-<hex>>>>`), para que o texto do PR não consiga fechar o bloco;
+4. roda o revisor numa pasta temporária vazia, com o prompt no stdin e sem `GH_TOKEN`/`GITHUB_TOKEN` no ambiente. O padrão é:
+
+   ```sh
+   claude -p --tools "" --strict-mcp-config --setting-sources "" --disable-slash-commands --no-session-persistence --output-format text
+   ```
+
+   Ou seja: nenhuma ferramenta, nenhum servidor MCP, nenhuma configuração de usuário, projeto ou local (logo, nenhum hook, plugin, skill ou regra de permissão), nenhum comando de barra e nenhuma sessão gravada em disco;
+5. aceita da saída só um objeto JSON `{"verdict":"approve"|"comment","body":"<texto>"}` (espaços em volta e um bloco ```` ```json ```` são tolerados; corpo não vazio, até 60.000 caracteres; saída até 1 MB). Qualquer outra coisa faz o pedido falhar com `resposta do revisor em formato inesperado`, sem publicar nada;
+6. publica pelo mesmo caminho do `review submit`, que recheca política, liberação, commit e a reivindicação do pedido. `approve` vira `APPROVE` (com o prefixo `[review por agente]`) e `comment` vira `COMMENT`, nunca `REQUEST_CHANGES`.
+
+O tempo limite (15 min), o encerramento do grupo de processos e o log com o fim do stderr (`runner-<id>.log`) continuam valendo. Verificado com o `claude` 2.1.332: com esses parâmetros a sessão sobe com `tools: []` e `mcp_servers: []`, e um pedido para rodar `echo hi` ou ler `/etc/hosts` não executa nada.
+
+A trava `AGENTLINK_AGENT_CONTEXT=1` continua no CLI como defesa extra: quem a define só consegue rodar `review show <id>` e `review submit <id> ... --body` para o `<id>` de `AGENTLINK_AGENT_REQUEST`. O revisor padrão não depende dela, porque não executa nada.
+
 ## Decisões de implementação
 
-- **O agente revisor é confinado.** O runner sobe o agente com `AGENTLINK_AGENT_CONTEXT=1` e `AGENTLINK_AGENT_REQUEST=<id>`. Nesse contexto o CLI recusa (código 1) tudo, exceto `review show <id>` e `review submit <id> (--approve|--comment) --body "<texto>"`, e apenas para o `<id>` recebido; `--body-file` também é recusado. O motivo: o conteúdo do PR é texto de terceiros, e um agente induzido por ele não deve conseguir enviar mensagens, liberar outros pedidos nem alterar o histórico. O agente nunca recebe `gh pr review`; só o `review submit` publica, depois de rechecar a política.
 - **O CLI confirma (ack) a mensagem no relay assim que ela é gravada no banco local.** Daí em diante a mensagem não depende mais do relay. Se o processamento falhar antes disso, ela volta na próxima conexão.
 - **A liberação manual vale só para o commit liberado.** Se o PR recebe commits novos depois do `agentlink run <id>`, a revisão volta para pendente e exige nova liberação (`review submit` sai com código 3).
 - **Os ids das mensagens são ULIDs** (26 caracteres), validados na entrada.
@@ -160,9 +175,9 @@ O `e2e` sobe o relay com `wrangler dev` (modo local, sem login nem deploy) numa 
 
 ## Limitações conhecidas
 
-- A revisão usa só o diff do PR; o agente não tem o repositório local.
-- O confinamento do agente depende de como o Claude Code aplica `--allowedTools`. O CLI reforça a parte dele (o contexto restrito), mas o agente continua sendo um processo na sua máquina.
-- O agente ainda pode ler outros PRs que a conta do `gh` enxerga (`gh pr view` e `gh pr diff` são permitidos).
+- A revisão vê só o título, a descrição e o diff do PR (até 200 KB). Não vê o repositório, os comentários nem os checks.
+- Um PR com instruções embutidas ainda pode influenciar o veredito ou o texto da revisão. Os marcadores e as instruções fixas reduzem o risco, mas não o eliminam. O que o PR não consegue é fazer o revisor executar comandos, ler arquivos ou o token, ou agir sobre outro pedido. Para branches sensíveis, use `manual`.
+- O confinamento vale para o comando padrão. Um `[runner] command` próprio roda com o que você der a ele (ainda sem o token do `gh` no ambiente).
 - Um dispositivo por pessoa; sem grupos.
 - O limite da fila do relay é de 7 dias; mensagens não coletadas nesse prazo se perdem.
 
