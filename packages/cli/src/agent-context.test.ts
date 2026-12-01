@@ -105,6 +105,9 @@ test.each([
   ['status', []],
   ['init', ['lucas', '--relay', 'https://other.example']],
   ['pair', ['create']],
+  ['service', ['install']],
+  ['service', ['uninstall']],
+  ['skill', ['install']],
 ])('%s is refused in the agent context', async (name, args) => {
   const before = lucas.config()
   enterAgentContext()

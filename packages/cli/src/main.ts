@@ -8,6 +8,8 @@ import { pair } from './commands/pair'
 import { review } from './commands/review'
 import { run as runReview } from './commands/run'
 import { send } from './commands/send'
+import { service } from './commands/service'
+import { skill } from './commands/skill'
 import { status } from './commands/status'
 import { unpair } from './commands/unpair'
 import { watchCommand } from './commands/watch'
@@ -42,11 +44,14 @@ Comandos:
   run <id>                       libera um pedido que aguarda liberação manual e,
                                  sem watch ativo, executa a revisão
   watch                          recebe pedidos e revisa um de cada vez (Ctrl+C encerra)
-  decline <id>                   recusa um pedido e avisa o autor`
+  decline <id>                   recusa um pedido e avisa o autor
+  skill install [--force]        instala a skill pr-review-exchange no Claude Code
+  service install                inicia o watch automaticamente a cada login
+  service uninstall              remove o serviço de login`
 
 type Command = (args: string[], deps: Deps) => Promise<void | number>
 
-const COMMANDS: Record<string, Command> = { init, pair, unpair, status, send, inbox, history, ack, review, run: runReview, decline, watch: watchCommand }
+const COMMANDS: Record<string, Command> = { init, pair, unpair, status, send, inbox, history, ack, review, run: runReview, decline, watch: watchCommand, service, skill }
 
 function lazyGitHub(create: () => GitHub): GitHub {
   let instance: GitHub | null = null
