@@ -1,5 +1,6 @@
 import { failure } from './http'
 import { deleteMailbox, readMailbox, registerMailbox } from './routes/mailboxes'
+import { ackMessage, enqueueMessage, listMessages } from './routes/messages'
 import { addPeer, createPairingCode, listPeers, redeemPairingCode, removePeer } from './routes/pairing'
 
 export { Mailbox } from './mailbox'
@@ -7,6 +8,16 @@ export { Mailbox } from './mailbox'
 const MAILBOX_COLLECTION = '/v1/mailboxes'
 const MAILBOX_ROUTE = /^\/v1\/mailboxes\/([^/]+)(?:\/(.+))?$/
 const PEER_ITEM = /^peers\/([^/]+)$/
+const MESSAGE_ACK = /^messages\/([^/]+)\/ack$/
+
+function decodedSegment(segment: string | undefined): string | null {
+  if (segment === undefined) return null
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return null
+  }
+}
 
 async function route(request: Request, env: Env): Promise<Response> {
   const { pathname } = new URL(request.url)
@@ -29,6 +40,15 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (subpath === 'pairing') return method === 'POST' ? createPairingCode(request, env, handle) : failure('method-not-allowed', 405)
   if (subpath === 'pairing/redeem') return method === 'POST' ? redeemPairingCode(request, env, handle) : failure('method-not-allowed', 405)
   if (subpath === 'peers') return method === 'GET' ? listPeers(request, env, handle) : failure('method-not-allowed', 405)
+
+  if (subpath === 'messages') {
+    if (method === 'POST') return enqueueMessage(request, env, handle)
+    if (method === 'GET') return listMessages(request, env, handle)
+    return failure('method-not-allowed', 405)
+  }
+
+  const messageId = decodedSegment(MESSAGE_ACK.exec(subpath)?.[1])
+  if (messageId) return method === 'POST' ? ackMessage(request, env, handle, messageId) : failure('method-not-allowed', 405)
 
   const peerHandle = PEER_ITEM.exec(subpath)?.[1]
   if (!peerHandle) return failure('not-found', 404)

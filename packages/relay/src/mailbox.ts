@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
-import type { PublicIdentity } from '@agentlink/protocol'
+import type { Envelope, PublicIdentity } from '@agentlink/protocol'
 
 interface IdentityRow extends Record<string, SqlStorageValue> {
   handle: string
@@ -9,10 +9,14 @@ interface IdentityRow extends Record<string, SqlStorageValue> {
 
 export const PAIRING_CODE_TTL_MS = 600_000
 export const PAIRING_ATTEMPTS = 5
+export const MESSAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000
+export const MAX_PENDING = 500
 const PAIRING_CODE_DIGITS = 6
 const PAIRING_CODE_SPACE = 10 ** PAIRING_CODE_DIGITS
 const UINT32_RANGE = 2 ** 32
 const UNBIASED_LIMIT = UINT32_RANGE - (UINT32_RANGE % PAIRING_CODE_SPACE)
+
+export type EnqueueResult = 'queued' | 'not-paired' | 'full'
 
 export type RedeemResult = { ok: true; identity: PublicIdentity } | { ok: false; reason: 'wrong-code' | 'code-expired' }
 
@@ -20,6 +24,10 @@ interface PairingRow extends Record<string, SqlStorageValue> {
   code: string
   expires_at: number
   attempts_left: number
+}
+
+interface MessageRow extends Record<string, SqlStorageValue> {
+  envelope: string
 }
 
 interface PeerRow extends Record<string, SqlStorageValue> {
@@ -109,14 +117,61 @@ export class Mailbox extends DurableObject<Env> {
     this.ctx.storage.sql.exec('DELETE FROM peers WHERE handle = ?', handle)
   }
 
+  async enqueue(envelope: Envelope, sender: string): Promise<EnqueueResult> {
+    if (!this.getIdentity() || !this.isPeer(sender)) return 'not-paired'
+    this.ensureMessagesTable()
+    const { sql } = this.ctx.storage
+    const alreadyQueued = sql.exec('SELECT 1 FROM messages WHERE id = ?', envelope.id).toArray().length > 0
+    if (alreadyQueued) return 'queued'
+    if (this.pendingCount() >= MAX_PENDING) return 'full'
+    sql.exec('INSERT INTO messages (id, sender, envelope, received_at) VALUES (?, ?, ?, ?)', envelope.id, sender, JSON.stringify(envelope), Date.now())
+    await this.scheduleExpiry()
+    return 'queued'
+  }
+
+  listMessages(): Envelope[] {
+    if (!this.getIdentity()) return []
+    this.ensureMessagesTable()
+    const rows = this.ctx.storage.sql.exec<MessageRow>('SELECT envelope FROM messages WHERE received_at > ? ORDER BY rowid', Date.now() - MESSAGE_TTL_MS).toArray()
+    return rows.map((row) => JSON.parse(row.envelope) as Envelope)
+  }
+
+  ackMessage(id: string): void {
+    if (!this.getIdentity()) return
+    this.ensureMessagesTable()
+    this.ctx.storage.sql.exec('DELETE FROM messages WHERE id = ?', id)
+  }
+
   pendingCount(): number {
-    return 0
+    if (!this.getIdentity()) return 0
+    this.ensureMessagesTable()
+    const [row] = this.ctx.storage.sql.exec<{ total: number }>('SELECT COUNT(*) AS total FROM messages WHERE received_at > ?', Date.now() - MESSAGE_TTL_MS).toArray()
+    return row?.total ?? 0
+  }
+
+  override async alarm(): Promise<void> {
+    if (!this.getIdentity()) return
+    this.ensureMessagesTable()
+    this.ctx.storage.sql.exec('DELETE FROM messages WHERE received_at <= ?', Date.now() - MESSAGE_TTL_MS)
+    await this.scheduleExpiry()
   }
 
   async destroy(): Promise<boolean> {
     const existed = this.getIdentity() !== null
+    await this.ctx.storage.deleteAlarm()
     await this.ctx.storage.deleteAll()
     return existed
+  }
+
+  private isPeer(handle: string): boolean {
+    return this.ctx.storage.sql.exec('SELECT 1 FROM peers WHERE handle = ?', handle).toArray().length > 0
+  }
+
+  private async scheduleExpiry(): Promise<void> {
+    const [row] = this.ctx.storage.sql.exec<{ oldest: number | null }>('SELECT MIN(received_at) AS oldest FROM messages').toArray()
+    const oldest = row?.oldest ?? null
+    if (oldest === null) return this.ctx.storage.deleteAlarm()
+    await this.ctx.storage.setAlarm(oldest + MESSAGE_TTL_MS)
   }
 
   private recordFailedAttempt(attemptsLeft: number): void {
@@ -141,5 +196,12 @@ export class Mailbox extends DurableObject<Env> {
       'CREATE TABLE IF NOT EXISTS pairing (id INTEGER PRIMARY KEY CHECK (id = 1), code TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts_left INTEGER NOT NULL)',
     )
     sql.exec('CREATE TABLE IF NOT EXISTS peers (handle TEXT PRIMARY KEY, sign_public TEXT NOT NULL, box_public TEXT NOT NULL)')
+    this.ensureMessagesTable()
+  }
+
+  private ensureMessagesTable(): void {
+    this.ctx.storage.sql.exec(
+      'CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, sender TEXT NOT NULL, envelope TEXT NOT NULL, received_at INTEGER NOT NULL)',
+    )
   }
 }
