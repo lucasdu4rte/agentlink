@@ -1,10 +1,14 @@
 {
   "name": "agentlink",
   "private": true,
-  "workspaces": ["packages/*"],
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
+    "build": "bun scripts/build.ts",
+    "e2e": "bun scripts/e2e.ts",
     "test": "bun test packages/protocol packages/cli && bun --filter @agentlink/relay test",
-    "typecheck": "bun run --filter '*' typecheck"
+    "typecheck": "bun run --filter '*' typecheck && tsc --noEmit -p scripts"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",

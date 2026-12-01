@@ -1,6 +1,6 @@
 # agentlink — design
 
-Data: 2026-11-30 · Status: aguardando aprovação · Nome `agentlink` é provisório
+Data: 2026-11-30 · Status: implementado (v1) · Nome `agentlink` é provisório
 
 ## Intenção
 
@@ -187,3 +187,13 @@ Decisão minha: o padrão de fábrica é `auto` para tudo menos `production`, qu
 - Como distribuir os binários (releases de um repositório privado + script de instalação é o esperado).
 - Mecanismo de notificação do sistema em cada plataforma.
 - Confirmar que Durable Objects com SQLite cabem no plano gratuito da Cloudflare para esse volume.
+
+## Ajustes feitos na implementação
+
+- O agente revisor é confinado: o runner define `AGENTLINK_AGENT_CONTEXT=1` e `AGENTLINK_AGENT_REQUEST=<id>`, e o CLI só aceita `review show <id>` e `review submit <id> (--approve|--comment) --body <texto>` para esse id (sem `--body-file`). Qualquer outro comando sai com código 1.
+- O CLI confirma (ack) a mensagem no relay assim que ela é gravada no banco local.
+- A liberação manual vale só para o commit liberado; commits novos exigem nova liberação.
+- Os ids das mensagens são ULIDs.
+- O relay vê remetente, destinatário, horário e tamanho; o conteúdo é cifrado de ponta a ponta. Uma caixa perdida é apagada com `DELETE /v1/mailboxes/<apelido>` e o `ADMIN_SECRET`.
+- `http` só é aceito para o relay em loopback (`localhost`, `127.0.0.1`, `[::1]`); fora disso, `https`.
+- Limitações conhecidas: a revisão usa só o diff; o confinamento depende de como o Claude Code aplica `--allowedTools`; o agente ainda lê outros PRs que a conta do `gh` enxerga.
