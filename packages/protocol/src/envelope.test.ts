@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test'
+import { ed25519 } from '@noble/curves/ed25519.js'
+import { base64urlEncode, utf8Encode } from './encoding'
 import { isEnvelope, openEnvelope, sealEnvelope, type Envelope } from './envelope'
 import { generateDeviceKeys, toPublicIdentity } from './keys'
 import type { Payload } from './payload'
@@ -80,4 +82,49 @@ test('isEnvelope accepts exactly seven string fields', () => {
   expect(isEnvelope(missing)).toBe(false)
   expect(isEnvelope(null)).toBe(false)
   expect(isEnvelope([])).toBe(false)
+})
+
+function resign(envelope: Envelope, signSecret: Uint8Array): Envelope {
+  const { id, from, to, sentAt, nonce, ciphertext } = envelope
+  const text = utf8Encode(`agentlink/v1/env|${id}|${from}|${to}|${sentAt}|${nonce}|${ciphertext}`)
+  return { ...envelope, signature: base64urlEncode(ed25519.sign(text, signSecret)) }
+}
+
+test('sealEnvelope rejects ids and handles containing the field separator', () => {
+  const recipient = toPublicIdentity('bob', bob)
+  const base = { payload, senderHandle: 'alice', senderKeys: alice, recipient }
+  expect(() => sealEnvelope({ ...base, id: 'a|b' })).toThrow()
+  expect(() => sealEnvelope({ ...base, senderHandle: 'al|ice' })).toThrow()
+  expect(() => sealEnvelope({ ...base, recipient: { ...recipient, handle: 'bo|b' } })).toThrow()
+})
+
+test('openEnvelope rejects separators in id, from or to as bad-signature', () => {
+  const original = seal()
+  for (const field of ['id', 'from', 'to'] as const) {
+    const injected = resign({ ...original, [field]: `${original[field]}|x` }, alice.signSecret)
+    expect(open(injected)).toEqual({ ok: false, reason: 'bad-signature' })
+  }
+})
+
+test('an envelope whose from differs from the sender handle is bad-signature', () => {
+  const impersonated = resign({ ...seal(), from: 'mallory' }, alice.signSecret)
+  expect(open(impersonated)).toEqual({ ok: false, reason: 'bad-signature' })
+})
+
+test('the signature is domain separated from other signed strings', () => {
+  const original = seal()
+  const { id, from, to, sentAt, nonce, ciphertext } = original
+  const bare = utf8Encode(`${id}|${from}|${to}|${sentAt}|${nonce}|${ciphertext}`)
+  const unprefixed = { ...original, signature: base64urlEncode(ed25519.sign(bare, alice.signSecret)) }
+  expect(open(unprefixed)).toEqual({ ok: false, reason: 'bad-signature' })
+})
+
+test('the recipient is bound as associated data: a re-signed tampered to is decrypt-failed', () => {
+  const retargeted = resign({ ...seal(), to: 'carol' }, alice.signSecret)
+  expect(open(retargeted)).toEqual({ ok: false, reason: 'decrypt-failed' })
+})
+
+test('a validly signed garbage ciphertext is decrypt-failed', () => {
+  const garbage = resign({ ...seal(), ciphertext: base64urlEncode(new Uint8Array(48).fill(7)) }, alice.signSecret)
+  expect(open(garbage)).toEqual({ ok: false, reason: 'decrypt-failed' })
 })

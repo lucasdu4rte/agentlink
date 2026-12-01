@@ -25,6 +25,12 @@ test('fingerprint changes when either key changes', () => {
   expect(fingerprint({ ...a, signPublic: b.signPublic }, b)).not.toBe(original)
 })
 
+test('fingerprint is order independent when both handles are equal', () => {
+  const first = toPublicIdentity('alice', generateDeviceKeys())
+  const second = toPublicIdentity('alice', generateDeviceKeys())
+  expect(fingerprint(first, second)).toBe(fingerprint(second, first))
+})
+
 test.each(['al', 'alice-01', 'a'.repeat(32)])('accepts handle %s', (handle) => {
   expect(HANDLE_PATTERN.test(handle)).toBe(true)
 })

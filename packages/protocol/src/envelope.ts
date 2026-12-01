@@ -23,9 +23,15 @@ export type OpenResult =
   | { ok: false; reason: 'bad-signature' | 'decrypt-failed' | 'unsupported' | 'invalid-payload' }
 
 const ENVELOPE_FIELDS = ['id', 'from', 'to', 'sentAt', 'nonce', 'ciphertext', 'signature'] as const
+const SIGNATURE_DOMAIN = 'agentlink/v1/env|'
+const FIELD_SEPARATOR = '|'
 const BOX_KDF_INFO = utf8Encode('agentlink/v1/box')
 const NONCE_BYTES = 24
 const BOX_KEY_BYTES = 32
+
+function hasSeparator(envelope: Pick<Envelope, 'id' | 'from' | 'to'>): boolean {
+  return [envelope.id, envelope.from, envelope.to].some((field) => field.includes(FIELD_SEPARATOR))
+}
 
 function boxKey(secret: Uint8Array, peerPublic: Uint8Array, nonce: Uint8Array): Uint8Array {
   const shared = x25519.getSharedSecret(secret, peerPublic)
@@ -38,7 +44,7 @@ function authenticatedData(envelope: Pick<Envelope, 'id' | 'from' | 'to' | 'sent
 }
 
 function signedText(envelope: Pick<Envelope, 'id' | 'from' | 'to' | 'sentAt' | 'nonce' | 'ciphertext'>): Uint8Array {
-  return utf8Encode(`${authenticatedData(envelope)}|${envelope.ciphertext}`)
+  return utf8Encode(`${SIGNATURE_DOMAIN}${authenticatedData(envelope)}|${envelope.ciphertext}`)
 }
 
 export function sealEnvelope(input: {
@@ -62,6 +68,7 @@ export function sealEnvelope(input: {
     sentAt: now.toISOString(),
     nonce,
   }
+  if (hasSeparator(header)) throw new Error(`envelope id and handles must not contain "${FIELD_SEPARATOR}"`)
   const key = boxKey(input.senderKeys.boxSecret, recipientBoxPublic, nonceBytes)
   const cipher = xchacha20poly1305(key, nonceBytes, utf8Encode(authenticatedData(header)))
   const ciphertext = base64urlEncode(cipher.encrypt(utf8Encode(JSON.stringify(input.payload))))
@@ -104,6 +111,7 @@ function parseJson(text: string): unknown {
 
 export function openEnvelope(input: { envelope: Envelope; recipientKeys: DeviceKeys; sender: PublicIdentity }): OpenResult {
   const { envelope, recipientKeys, sender } = input
+  if (hasSeparator(envelope) || envelope.from !== sender.handle) return { ok: false, reason: 'bad-signature' }
   if (!signatureMatches(envelope, sender.signPublic)) return { ok: false, reason: 'bad-signature' }
 
   const plaintext = decrypt(envelope, recipientKeys, sender)

@@ -14,3 +14,9 @@ test('matches the standard base64url alphabet without padding', () => {
 test.each(['A', 'AB+/', 'AB==', 'AQJ', 'a b c'])('rejects %s', (text) => {
   expect(base64urlDecode(text)).toBeNull()
 })
+
+test('rejects non-string input instead of throwing', () => {
+  for (const value of [undefined, null, 42, {}, ['AQI']]) {
+    expect(base64urlDecode(value as unknown as string)).toBeNull()
+  }
+})

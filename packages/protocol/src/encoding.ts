@@ -21,6 +21,7 @@ export function base64urlEncode(bytes: Uint8Array): string {
 }
 
 export function base64urlDecode(text: string): Uint8Array | null {
+  if (typeof text !== 'string') return null
   if (text.length % 4 === 1) return null
   const bytes = new Uint8Array(Math.floor((text.length * 3) / 4))
   let buffer = 0

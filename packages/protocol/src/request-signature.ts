@@ -5,6 +5,8 @@ import { base64urlDecode, base64urlEncode, utf8Encode } from './encoding'
 import type { DeviceKeys } from './keys'
 
 export const SIGNATURE_WINDOW_MS = 60_000
+const SIGNATURE_DOMAIN = 'agentlink/v1/req\n'
+const DIGITS_ONLY = /^\d+$/
 
 export interface SignedHeaders {
   'x-agentlink-handle': string
@@ -23,7 +25,7 @@ interface SignedRequestParts {
 
 function signedString({ method, path, body, timestamp }: SignedRequestParts): Uint8Array {
   const bodyHash = bytesToHex(sha256(utf8Encode(body)))
-  return utf8Encode(`${method}\n${path}\n${timestamp}\n${bodyHash}`)
+  return utf8Encode(`${SIGNATURE_DOMAIN}${method}\n${path}\n${timestamp}\n${bodyHash}`)
 }
 
 export function signRequest(input: {
@@ -64,7 +66,7 @@ export function verifyRequest(input: {
   now?: Date
 }): VerifyResult {
   const sentAt = Number(input.timestamp)
-  if (!Number.isSafeInteger(sentAt)) return { ok: false, reason: 'bad-signature' }
+  if (!DIGITS_ONLY.test(input.timestamp) || !Number.isSafeInteger(sentAt)) return { ok: false, reason: 'bad-signature' }
   const skew = Math.abs((input.now ?? new Date()).getTime() - sentAt)
   if (skew > SIGNATURE_WINDOW_MS) return { ok: false, reason: 'clock-skew' }
   const valid = signatureMatches(signedString(input), input.signature, input.signPublic)

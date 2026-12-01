@@ -44,7 +44,7 @@ function identityLine(identity: PublicIdentity): string {
 }
 
 export function fingerprint(a: PublicIdentity, b: PublicIdentity): string {
-  const [first, second] = a.handle <= b.handle ? [a, b] : [b, a]
+  const [first, second] = identityLine(a) <= identityLine(b) ? [a, b] : [b, a]
   const digest = sha256(utf8Encode(`${identityLine(first)}\n${identityLine(second)}`))
   const number = digest.reduce((total, byte) => (total << 8n) | BigInt(byte), 0n)
   const digits = number.toString().slice(0, FINGERPRINT_DIGITS)

@@ -1,4 +1,8 @@
 import { expect, test } from 'bun:test'
+import { ed25519 } from '@noble/curves/ed25519.js'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
+import { base64urlEncode, utf8Encode } from './encoding'
 import { generateDeviceKeys, toPublicIdentity } from './keys'
 import { signRequest, verifyRequest } from './request-signature'
 
@@ -48,4 +52,20 @@ test('fails as clock-skew when the timestamp is 61s old or 61s ahead', () => {
 test('passes at exactly 60s', () => {
   expect(verify({}, new Date(now.getTime() + 60_000))).toEqual({ ok: true })
   expect(verify({}, new Date(now.getTime() - 60_000))).toEqual({ ok: true })
+})
+
+test('rejects timestamps that are not plain digits', () => {
+  const bad = { ok: false, reason: 'bad-signature' } as const
+  const stamp = String(now.getTime())
+  for (const timestamp of [` ${stamp}`, `${stamp} `, `+${stamp}`, `${stamp}.0`, `0x1`, '', `1e12`, `-${stamp}`]) {
+    expect(verify({ timestamp })).toEqual(bad)
+  }
+})
+
+test('the signature is domain separated from other signed strings', () => {
+  const timestamp = String(now.getTime())
+  const bodyHash = bytesToHex(sha256(utf8Encode(request.body)))
+  const bare = utf8Encode(`${request.method}\n${request.path}\n${timestamp}\n${bodyHash}`)
+  const signature = base64urlEncode(ed25519.sign(bare, keys.signSecret))
+  expect(verify({ timestamp, signature })).toEqual({ ok: false, reason: 'bad-signature' })
 })
