@@ -60,6 +60,12 @@ test('init registers and writes the default config', async () => {
   expect(await lucas.deps.relay(RELAY_URL, 'lucas', (await lucas.deps.keys.load())!).mailboxStatus()).toMatchObject({ pending: 0 })
 })
 
+test('init creates the storage key of the message database', async () => {
+  const lucas = await initialized('lucas')
+
+  expect(await lucas.deps.secrets.get('storage-key')).toMatch(/^[A-Za-z0-9_-]{43}$/)
+})
+
 test('init reads the invite secret from AGENTLINK_INVITE without prompting', async () => {
   const lucas = await initialized('lucas')
   expect(lucas.prompts).toEqual([])

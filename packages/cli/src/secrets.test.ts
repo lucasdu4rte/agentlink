@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { generateDeviceKeys } from '@agentlink/protocol'
-import { createSecretStore, loadDeviceKeys, loadOrCreateStorageKey, saveDeviceKeys } from './secrets'
+import { createSecretStore, loadDeviceKeys, loadOrCreateStorageKey, saveDeviceKeys, type SecretStore } from './secrets'
 
 let dir: string
 
@@ -49,4 +49,30 @@ test('the storage key is created once and reused', async () => {
   const second = await loadOrCreateStorageKey(store)
   expect(first).toHaveLength(32)
   expect(second).toEqual(first)
+})
+
+function racingStore(): SecretStore {
+  const values = new Map<string, string>()
+  return {
+    get: async (name) => {
+      await Bun.sleep(1)
+      return values.get(name) ?? null
+    },
+    set: async (name, value) => {
+      await Bun.sleep(1)
+      values.set(name, value)
+    },
+    delete: async (name) => {
+      values.delete(name)
+    },
+  }
+}
+
+test('two processes creating the storage key at the same time end up using the same stored key', async () => {
+  const store = racingStore()
+
+  const [first, second] = await Promise.all([loadOrCreateStorageKey(store), loadOrCreateStorageKey(store)])
+
+  expect(first).toEqual(second)
+  expect(await loadOrCreateStorageKey(store)).toEqual(first)
 })

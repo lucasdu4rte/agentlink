@@ -3,6 +3,7 @@ import { generateDeviceKeys, HANDLE_PATTERN } from '@agentlink/protocol'
 import type { Deps } from '../deps'
 import { CliError, UsageError } from '../errors'
 import { RelayError } from '../relay-client'
+import { loadOrCreateStorageKey } from '../secrets'
 import { parseCommand, requirePositionals } from './args'
 
 const USAGE = 'Uso: agentlink init <apelido> --relay <url>'
@@ -54,6 +55,7 @@ export async function init(args: string[], deps: Deps): Promise<void> {
     throw error
   }
   await deps.keys.save(keys)
+  await loadOrCreateStorageKey(deps.secrets)
   deps.config.save(defaultConfig(handle, relayUrl))
   deps.stdout(`Registrado como ${handle} em ${relayUrl}.`)
   deps.stdout('Próximo passo: `agentlink pair create` ou `agentlink pair join <apelido> <código>`.')

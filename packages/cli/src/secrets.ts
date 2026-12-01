@@ -101,7 +101,8 @@ export async function saveDeviceKeys(store: SecretStore, keys: DeviceKeys): Prom
 export async function loadOrCreateStorageKey(store: SecretStore): Promise<Uint8Array> {
   const stored = await store.get(STORAGE_KEY_NAME)
   if (stored !== null) return decodeKey(stored)
-  const key = crypto.getRandomValues(new Uint8Array(STORAGE_KEY_BYTES))
-  await store.set(STORAGE_KEY_NAME, base64urlEncode(key))
-  return key
+  await store.set(STORAGE_KEY_NAME, base64urlEncode(crypto.getRandomValues(new Uint8Array(STORAGE_KEY_BYTES))))
+  const kept = await store.get(STORAGE_KEY_NAME)
+  if (kept === null) throw new Error('the storage key could not be saved in the secret store')
+  return decodeKey(kept)
 }
