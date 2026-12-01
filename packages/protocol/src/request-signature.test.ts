@@ -54,11 +54,22 @@ test('passes at exactly 60s', () => {
   expect(verify({}, new Date(now.getTime() - 60_000))).toEqual({ ok: true })
 })
 
-test('rejects timestamps that are not plain digits', () => {
+function signOver(timestamp: string): string {
+  const bodyHash = bytesToHex(sha256(utf8Encode(request.body)))
+  const message = utf8Encode(`agentlink/v1/req\n${request.method}\n${request.path}\n${timestamp}\n${bodyHash}`)
+  return base64urlEncode(ed25519.sign(message, keys.signSecret))
+}
+
+test('manually signing the canonical timestamp verifies, so the helper matches the signer', () => {
+  const timestamp = String(now.getTime())
+  expect(verify({ timestamp, signature: signOver(timestamp) })).toEqual({ ok: true })
+})
+
+test('rejects timestamps that are not plain digits even when signed as sent', () => {
   const bad = { ok: false, reason: 'bad-signature' } as const
   const stamp = String(now.getTime())
   for (const timestamp of [` ${stamp}`, `${stamp} `, `+${stamp}`, `${stamp}.0`, `0x1`, '', `1e12`, `-${stamp}`]) {
-    expect(verify({ timestamp })).toEqual(bad)
+    expect(verify({ timestamp, signature: signOver(timestamp) })).toEqual(bad)
   }
 })
 
