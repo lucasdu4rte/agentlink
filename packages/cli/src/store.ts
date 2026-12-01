@@ -1,8 +1,8 @@
 import { Database } from 'bun:sqlite'
-import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { xchacha20poly1305 } from '@noble/ciphers/chacha.js'
 import { utf8Decode, utf8Encode, type Payload } from '@agentlink/protocol'
+import { ensurePrivateDir, ensurePrivateFile } from './private-files'
 
 export type MessageState = 'pending' | 'processing' | 'done' | 'failed' | 'unsupported'
 
@@ -74,7 +74,8 @@ export class MessageStore {
     private readonly storageKey: Uint8Array,
     private readonly now: () => Date = () => new Date(),
   ) {
-    mkdirSync(dirname(path), { recursive: true })
+    ensurePrivateDir(dirname(path))
+    ensurePrivateFile(path)
     this.db = new Database(path)
     try {
       this.db.run('PRAGMA busy_timeout = 5000')
@@ -91,8 +92,9 @@ export class MessageStore {
     const timestamp = this.timestamp()
     const result = this.db
       .query(
-        `INSERT OR IGNORE INTO messages (id, direction, peer, payload, state, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO messages (id, direction, peer, payload, state, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO NOTHING`,
       )
       .run(
         message.id,
@@ -201,15 +203,10 @@ export class MessageStore {
   }
 
   private verifyStorageKey(): void {
-    const stored = this.db.query('SELECT value FROM meta WHERE key = ?').get('key_check') as {
-      value: Uint8Array
-    } | null
-    if (stored === null) {
-      this.db
-        .query('INSERT INTO meta (key, value) VALUES (?, ?)')
-        .run('key_check', this.encrypt(KEY_CHECK_ID, KEY_CHECK_PLAINTEXT))
-      return
-    }
+    this.db
+      .query('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING')
+      .run('key_check', this.encrypt(KEY_CHECK_ID, KEY_CHECK_PLAINTEXT))
+    const stored = this.db.query('SELECT value FROM meta WHERE key = ?').get('key_check') as { value: Uint8Array }
     try {
       if (this.decrypt(KEY_CHECK_ID, stored.value) === KEY_CHECK_PLAINTEXT) return
     } catch {}

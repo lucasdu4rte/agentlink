@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ConfigError, DEFAULT_RUNNER_COMMAND, defaultConfig, loadConfig, modeFor, saveConfig } from './config'
@@ -76,4 +76,20 @@ test('a missing required field names the file and the field', () => {
 test('a malformed file names the file', () => {
   writeFileSync(join(dir, 'config.toml'), 'handle = = ')
   expect(() => loadConfig(dir)).toThrow(/config\.toml/)
+})
+
+test('saveConfig leaves no temporary file behind and replaces an existing config', () => {
+  saveConfig(dir, defaultConfig('lucas', 'https://relay.example'))
+  saveConfig(dir, defaultConfig('maria', 'https://relay.example'))
+  expect(readdirSync(dir)).toEqual(['config.toml'])
+  expect(loadConfig(dir).handle).toBe('maria')
+})
+
+describe.skipIf(process.platform === 'win32')('file permissions', () => {
+  test('saveConfig creates a private dir and a config readable only by the owner', () => {
+    const nested = join(dir, 'fresh')
+    saveConfig(nested, defaultConfig('lucas', 'https://relay.example'))
+    expect(statSync(nested).mode & 0o777).toBe(0o700)
+    expect(statSync(join(nested, 'config.toml')).mode & 0o777).toBe(0o600)
+  })
 })

@@ -1,6 +1,7 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse, stringify } from 'smol-toml'
+import { ensurePrivateDir, PRIVATE_FILE_MODE } from './private-files'
 
 export type Mode = 'auto' | 'manual' | 'ignore'
 
@@ -56,8 +57,11 @@ export function modeFor(config: Config, baseBranch: string): Mode {
 }
 
 export function saveConfig(dir: string, config: Config): void {
-  mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, CONFIG_FILE), stringify(toFile(config)))
+  ensurePrivateDir(dir)
+  const path = join(dir, CONFIG_FILE)
+  const temporary = `${path}.${process.pid}.tmp`
+  writeFileSync(temporary, stringify(toFile(config)), { mode: PRIVATE_FILE_MODE })
+  renameSync(temporary, path)
 }
 
 export function loadConfig(dir: string): Config {

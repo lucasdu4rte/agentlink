@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Payload } from '@agentlink/protocol'
@@ -136,4 +136,25 @@ test('list filters by peer, since, state and direction, newest first', () => {
   expect(store.list({ state: 'done' }).map((m) => m.id)).toEqual(['01D'])
   expect(store.list({ since: new Date(Date.UTC(2026, 0, 1, 0, 0, 3)) }).map((m) => m.id)).toEqual(['01D', '01C'])
   expect(store.list({ peer: 'luis', direction: 'in', state: 'pending' }).map((m) => m.id)).toEqual(['01A'])
+})
+
+test('a constraint violation other than a duplicate id throws', () => {
+  expect(() => store.insert({ ...incoming('01A'), peer: null as unknown as string })).toThrow()
+  expect(store.get('01A')).toBeNull()
+})
+
+test('opening a database whose key check row already exists keeps it and verifies the key', () => {
+  const second = new MessageStore(dbPath, storageKey, tick)
+  second.close()
+  expect(() => new MessageStore(dbPath, new Uint8Array(32).fill(9), tick)).toThrow('storage key does not match')
+})
+
+describe.skipIf(process.platform === 'win32')('file permissions', () => {
+  test('the data dir is private and messages.db is readable only by the owner', () => {
+    const nested = join(dir, 'fresh', 'data')
+    const created = new MessageStore(join(nested, 'messages.db'), storageKey, tick)
+    created.close()
+    expect(statSync(nested).mode & 0o777).toBe(0o700)
+    expect(statSync(join(nested, 'messages.db')).mode & 0o777).toBe(0o600)
+  })
 })
