@@ -138,14 +138,29 @@ test('inbox without messages says so', async () => {
   expect(lucas.stdout).toEqual(['Nenhuma mensagem pendente.'])
 })
 
-test('inbox acks an envelope that was dropped', async () => {
+test('inbox acks an envelope that was dropped, logging the drop once after the retry', async () => {
   await luis.run('send', 'lucas', 'review-request', '--pr', PR_URL)
   lucas.saveConfig({ ...lucas.config(), peers: {} })
 
   expect(await lucas.run('inbox')).toBe(0)
 
   expect(relay.queued('lucas')).toEqual([])
-  expect(lucas.stderr.join('\n')).toContain('descartada')
+  expect(lucas.stderr.filter((line) => line.includes('descartada'))).toHaveLength(1)
+})
+
+test('inbox reloads the config before retrying an envelope from an unknown sender', async () => {
+  await luis.run('send', 'lucas', 'review-request', '--pr', PR_URL)
+  const paired = lucas.config()
+  const stale = { ...paired, peers: {} }
+  let loadsBeforePairingCompletes = 2
+  lucas.deps.config = { ...lucas.deps.config, load: () => (loadsBeforePairingCompletes-- > 0 ? stale : paired) }
+  lucas.github.addPr({ owner: 'labflix', repo: 'api', number: 42, author: 'luis-gh', state: 'OPEN', baseRefName: 'dev', headRefOid: 'abc', checks: 'none' })
+
+  expect(await lucas.run('inbox')).toBe(0)
+
+  expect(relay.queued('lucas')).toEqual([])
+  expect((await lucas.deps.store()).list({ direction: 'in' })).toHaveLength(1)
+  expect(lucas.stderr).toEqual([])
 })
 
 test('inbox does not ack an envelope whose handling threw and exits 1', async () => {

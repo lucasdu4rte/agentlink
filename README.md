@@ -145,6 +145,7 @@ A trava `AGENTLINK_AGENT_CONTEXT=1` continua no CLI como defesa extra: quem a de
 
 - **O CLI confirma (ack) a mensagem no relay assim que ela é gravada no banco local.** Daí em diante a mensagem não depende mais do relay. Se o processamento falhar antes disso, ela volta na próxima conexão.
 - **A liberação manual vale só para o commit liberado.** O `agentlink run <id>` grava o commit atual do PR. A revisão só começa, e só é publicada, se o PR ainda estiver nesse commit. Commits novos depois da liberação, antes ou durante a revisão, devolvem o pedido para "aguardando liberação" e geram nova notificação; rode `agentlink run <id>` de novo para liberar o commit novo. A ligação ao commit sobrevive a uma queda do `watch`.
+- **O `watch` relê o `config.toml` a cada mensagem recebida.** Um par novo ou repareado vale sem reiniciar o `watch`. Uma mensagem de remetente desconhecido ou com assinatura inválida não é confirmada na primeira tentativa: o `watch` tenta de novo depois de 30 s e o `inbox` relê a configuração e tenta de novo na hora. Só depois dessa segunda tentativa ela é descartada e confirmada no relay.
 - **Os ids das mensagens são ULIDs** (26 caracteres), validados na entrada.
 - Revisão aprovada começa com `[review por agente]`. Um problema vira `COMMENT`, nunca `REQUEST_CHANGES`.
 - Sem `watch` ativo, `agentlink run <id>` executa a revisão no próprio terminal; com `watch` ativo, só libera e o `watch` a executa na próxima varredura (até 15 s).

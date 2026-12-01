@@ -1,8 +1,8 @@
 import type { Envelope } from '@agentlink/protocol'
 import type { Deps } from './deps'
-import { handleEnvelope, openMessaging, sendResult, type InboundOutcome, type Messaging } from './inbound'
+import { handleEnvelope, isUnverifiedDrop, openMessaging, sendResult, withCurrentConfig, type InboundOutcome, type Messaging } from './inbound'
 import { acquireLock } from './lock'
-import type { Timers } from './relay-connection'
+import type { Delivery, Timers } from './relay-connection'
 import { incomingRequest } from './review-submit'
 import { ReviewQueue } from './runner'
 
@@ -108,8 +108,16 @@ async function runWatch(messaging: Messaging, signal: AbortSignal, options: Watc
     stop = resolve
   })
 
-  const receive = async (envelope: Envelope): Promise<void> => {
-    const outcome = await handleEnvelope(messaging, envelope)
+  const unverifiedOnce = new Set<string>()
+  const receive = async (envelope: Envelope): Promise<Delivery> => {
+    const lastAttempt = unverifiedOnce.has(envelope.id)
+    const outcome = await handleEnvelope(withCurrentConfig(messaging), envelope, { lastAttempt })
+    if (!lastAttempt && isUnverifiedDrop(outcome)) {
+      unverifiedOnce.add(envelope.id)
+      scheduleRetry()
+      return 'keep'
+    }
+    unverifiedOnce.delete(envelope.id)
     const line = describeOutcome(messaging, outcome)
     if (line !== null) deps.stdout(line)
     if (outcome.kind === 'queued') queue.enqueue(outcome.id)
@@ -120,17 +128,19 @@ async function runWatch(messaging: Messaging, signal: AbortSignal, options: Watc
     retryTimer = null
     try {
       for (const envelope of await session.client.fetchPending()) {
-        await receive(envelope)
-        await session.client.ack(envelope.id)
+        if ((await receive(envelope)) !== 'keep') await session.client.ack(envelope.id)
       }
     } catch (error) {
       reportFailure(error)
     }
   }
-  const reportFailure = (error: unknown) => {
-    deps.stderr(`Falha ao processar uma mensagem recebida: ${describeError(error)}`)
+  const scheduleRetry = () => {
     if (retryTimer !== null || signal.aborted) return
     retryTimer = timers.setTimeout(() => void retryFetch(), options.fetchRetryDelayMs ?? FETCH_RETRY_DELAY_MS)
+  }
+  const reportFailure = (error: unknown) => {
+    deps.stderr(`Falha ao processar uma mensagem recebida: ${describeError(error)}`)
+    scheduleRetry()
   }
 
   const connection = session.client.connect({

@@ -69,6 +69,16 @@ export async function openMessaging(deps: Deps): Promise<Messaging> {
   return { deps, session, store: await deps.store() }
 }
 
+export function withCurrentConfig(messaging: Messaging): Messaging {
+  return { ...messaging, session: { ...messaging.session, config: messaging.deps.config.load() } }
+}
+
+const UNVERIFIED_DROPS: readonly DropReason[] = ['unknown-sender', 'bad-signature']
+
+export function isUnverifiedDrop(outcome: InboundOutcome): boolean {
+  return outcome.kind === 'dropped' && UNVERIFIED_DROPS.includes(outcome.reason)
+}
+
 export function isKnownPeer(messaging: Messaging, handle: string): boolean {
   return knownPeer(messaging, handle) !== undefined
 }
@@ -133,11 +143,17 @@ export async function sendResult(messaging: Messaging, requestId: string, status
   await sendResultTo(messaging, request.peer, request.payload.body.prUrl, status, summary)
 }
 
-export async function handleEnvelope(messaging: Messaging, envelope: Envelope): Promise<InboundOutcome> {
+export interface HandleOptions {
+  lastAttempt?: boolean
+}
+
+export async function handleEnvelope(messaging: Messaging, envelope: Envelope, options: HandleOptions = {}): Promise<InboundOutcome> {
   const { deps, session, store } = messaging
-  if (!isMessageId(envelope.id)) return drop(deps, envelope, 'invalid-id')
+  const reject = (reason: DropReason): InboundOutcome =>
+    options.lastAttempt === false && UNVERIFIED_DROPS.includes(reason) ? { kind: 'dropped', reason } : drop(deps, envelope, reason)
+  if (!isMessageId(envelope.id)) return reject('invalid-id')
   const peer = knownPeer(messaging, envelope.from)
-  if (peer === undefined) return drop(deps, envelope, 'unknown-sender')
+  if (peer === undefined) return reject('unknown-sender')
 
   const opened = openEnvelope({
     envelope,
@@ -145,7 +161,7 @@ export async function handleEnvelope(messaging: Messaging, envelope: Envelope): 
     sender: { handle: envelope.from, signPublic: peer.signPublic, boxPublic: peer.boxPublic },
   })
   if (!opened.ok && (opened.reason === 'bad-signature' || opened.reason === 'decrypt-failed')) {
-    return drop(deps, envelope, opened.reason)
+    return reject(opened.reason)
   }
   if (store.get(envelope.id) !== null) return { kind: 'duplicate', id: envelope.id }
   if (!opened.ok) return storeUnsupported(messaging, envelope)

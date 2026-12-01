@@ -3,7 +3,7 @@ import { openEnvelope, sealEnvelope, toPublicIdentity, type Envelope, type Paylo
 import { createFakeRelay, type FakeRelay } from '../test/fake-relay'
 import { createPairedDevices, RELAY_URL, type Device, type PairedDevices } from '../test/harness'
 import { GitHubError, type PullRequestInfo } from './github'
-import { handleEnvelope, openMessaging, sendResult, type Messaging } from './inbound'
+import { handleEnvelope, isUnverifiedDrop, openMessaging, sendResult, withCurrentConfig, type Messaging } from './inbound'
 import { RelayClient, RelayError } from './relay-client'
 
 const PR_URL = 'https://github.com/labflix/api/pull/42'
@@ -138,6 +138,39 @@ test('an envelope from an unpaired handle is dropped without storing', async () 
   expect(messaging.store.list()).toEqual([])
   expect(viewPrCalls).toBe(0)
   expect(lucas.stderr.join('\n')).toContain('remetente não pareado')
+})
+
+test('a first attempt reports an unknown sender without logging it as dropped', async () => {
+  lucas.saveConfig({ ...lucas.config(), peers: {} })
+  const messaging = await messagingOf(lucas)
+  const envelope = await seal(luis, lucas, request())
+
+  const outcome = await handleEnvelope(messaging, envelope, { lastAttempt: false })
+
+  expect(outcome).toEqual({ kind: 'dropped', reason: 'unknown-sender' })
+  expect(isUnverifiedDrop(outcome)).toBe(true)
+  expect(lucas.stderr).toEqual([])
+})
+
+test('only unknown senders and bad signatures are unverified drops', () => {
+  expect(isUnverifiedDrop({ kind: 'dropped', reason: 'unknown-sender' })).toBe(true)
+  expect(isUnverifiedDrop({ kind: 'dropped', reason: 'bad-signature' })).toBe(true)
+  expect(isUnverifiedDrop({ kind: 'dropped', reason: 'decrypt-failed' })).toBe(false)
+  expect(isUnverifiedDrop({ kind: 'dropped', reason: 'invalid-id' })).toBe(false)
+  expect(isUnverifiedDrop({ kind: 'queued', id: 'x' })).toBe(false)
+})
+
+test('withCurrentConfig reads the config again and keeps the session client and keys', async () => {
+  const messaging = await messagingOf(lucas)
+  lucas.saveConfig({ ...lucas.config(), peers: {} })
+
+  const current = withCurrentConfig(messaging)
+
+  expect(current.session.config.peers).toEqual({})
+  expect(messaging.session.config.peers).toHaveProperty('luis')
+  expect(current.session.client).toBe(messaging.session.client)
+  expect(current.session.keys).toBe(messaging.session.keys)
+  expect(current.store).toBe(messaging.store)
 })
 
 test('a tampered envelope is dropped as bad-signature', async () => {

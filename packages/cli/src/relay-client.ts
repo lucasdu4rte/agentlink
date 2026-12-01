@@ -13,6 +13,7 @@ export {
   RECONNECT_DELAYS_MS,
   type ConnectionHandlers,
   type ConnectionState,
+  type Delivery,
   type RelayConnection,
   type RelaySocket,
   type Timers,

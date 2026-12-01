@@ -1,15 +1,20 @@
 import type { Deps } from '../deps'
 import { CliError } from '../errors'
-import { handleEnvelope, openMessaging, type Messaging } from '../inbound'
+import { handleEnvelope, isUnverifiedDrop, openMessaging, withCurrentConfig, type Messaging } from '../inbound'
 import type { Envelope } from '@agentlink/protocol'
 import { parseCommand, requirePositionals } from './args'
 import { formatView, toView } from './messages-view'
 
 const USAGE = 'Uso: agentlink inbox [--json]'
 
+async function handleWithRetry(messaging: Messaging, envelope: Envelope): Promise<void> {
+  const first = await handleEnvelope(withCurrentConfig(messaging), envelope, { lastAttempt: false })
+  if (isUnverifiedDrop(first)) await handleEnvelope(withCurrentConfig(messaging), envelope)
+}
+
 async function receive(messaging: Messaging, envelope: Envelope): Promise<boolean> {
   try {
-    await handleEnvelope(messaging, envelope)
+    await handleWithRetry(messaging, envelope)
     await messaging.session.client.ack(envelope.id)
     return true
   } catch (error) {

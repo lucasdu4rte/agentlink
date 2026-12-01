@@ -22,8 +22,10 @@ export interface Timers {
   clearTimeout(handle: unknown): void
 }
 
+export type Delivery = 'keep' | void
+
 export interface ConnectionHandlers {
-  onEnvelope(envelope: Envelope): Promise<void>
+  onEnvelope(envelope: Envelope): Promise<Delivery>
   onStateChange?(state: ConnectionState): void
   onError?(error: unknown): void
 }
@@ -147,13 +149,14 @@ class ReconnectingConnection implements RelayConnection {
   }
 
   private async deliver(socket: RelaySocket, envelope: Envelope): Promise<void> {
+    let delivery: Delivery
     try {
-      await this.options.handlers.onEnvelope(envelope)
+      delivery = await this.options.handlers.onEnvelope(envelope)
     } catch (error) {
       this.options.handlers.onError?.(error)
       return
     }
-    if (this.socket !== socket) return
+    if (delivery === 'keep' || this.socket !== socket) return
     socket.send(JSON.stringify({ type: 'ack', id: envelope.id }))
   }
 

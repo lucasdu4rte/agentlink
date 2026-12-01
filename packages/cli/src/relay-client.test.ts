@@ -206,6 +206,18 @@ test('connect acks an envelope only after onEnvelope resolves', async () => {
   connection.close()
 })
 
+test('connect leaves an envelope on the relay when onEnvelope asks to keep it', async () => {
+  const { alice, bob } = await pairedParties()
+  const errors: unknown[] = []
+  const connection = bob.client.connect({ onEnvelope: async () => 'keep', onError: (error) => errors.push(error) })
+  await alice.client.send(envelope('alice', 'bob', MESSAGE_ID))
+  await flush()
+
+  expect(relay.queued('bob')).toHaveLength(1)
+  expect(errors).toEqual([])
+  connection.close()
+})
+
 test('connect delivers messages queued before it connected', async () => {
   const { alice, bob } = await pairedParties()
   await alice.client.send(envelope('alice', 'bob', MESSAGE_ID))

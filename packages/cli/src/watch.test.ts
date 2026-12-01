@@ -288,6 +288,71 @@ test('a failure while handling an envelope is logged once and fetched again afte
   expect(lucas.stderr).toHaveLength(1)
 })
 
+function withoutLuis(): void {
+  lucas.saveConfig({ ...lucas.config(), peers: {} })
+}
+
+test('a peer paired after the watch started is accepted without a restart', async () => {
+  const paired = lucas.config()
+  withoutLuis()
+  startWatch()
+  await until(() => relay.openSocketCount('lucas') === 1, 'the connection')
+
+  lucas.saveConfig(paired)
+  await luis.run('send', 'lucas', 'review-request', '--pr', PR_URL)
+
+  await until(() => lucas.spawned.length === 1, 'the new peer request to run')
+  expect(lucas.stderr.join('\n')).not.toContain('descartada')
+})
+
+test('a re-paired peer new key is honored without a restart', async () => {
+  const paired = lucas.config()
+  const luisKeys = paired.peers.luis!
+  lucas.saveConfig({ ...paired, peers: { luis: { ...luisKeys, signPublic: paired.peers.luis!.boxPublic } } })
+  startWatch()
+  await until(() => relay.openSocketCount('lucas') === 1, 'the connection')
+
+  lucas.saveConfig(paired)
+  await luis.run('send', 'lucas', 'review-request', '--pr', PR_URL)
+
+  await until(() => lucas.spawned.length === 1, 'the re-paired peer request to run')
+  expect(lucas.stderr.join('\n')).not.toContain('assinatura inválida')
+})
+
+test('an envelope from an unknown sender is kept on the relay once and dropped and acked after the retry', async () => {
+  withoutLuis()
+  startWatch()
+  await until(() => relay.openSocketCount('lucas') === 1, 'the connection')
+
+  await luis.run('send', 'lucas', 'review-request', '--pr', PR_URL)
+  await Bun.sleep(30)
+  expect(relay.queued('lucas')).toHaveLength(1)
+  expect(lucas.stderr).toEqual([])
+
+  await timers.advance(30_000)
+  await until(() => relay.queued('lucas').length === 0, 'the drop to be acked')
+  expect(lucas.stderr.filter((line) => line.includes('descartada: remetente não pareado'))).toHaveLength(1)
+  expect((await store()).list()).toEqual([])
+  expect(lucas.spawned).toEqual([])
+})
+
+test('an envelope that arrives before the pairing is saved is processed on the retry', async () => {
+  const paired = lucas.config()
+  withoutLuis()
+  startWatch()
+  await until(() => relay.openSocketCount('lucas') === 1, 'the connection')
+  await luis.run('send', 'lucas', 'review-request', '--pr', PR_URL)
+  await Bun.sleep(30)
+  expect(relay.queued('lucas')).toHaveLength(1)
+
+  lucas.saveConfig(paired)
+  await timers.advance(30_000)
+
+  await until(() => lucas.spawned.length === 1, 'the retried request to run')
+  await until(() => relay.queued('lucas').length === 0, 'the ack')
+  expect(lucas.stderr).toEqual([])
+})
+
 test('the run command executes the review in the foreground when no watch holds the lock', async () => {
   lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
   const id = await receiveUnprocessed()
