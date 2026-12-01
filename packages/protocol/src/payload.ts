@@ -1,6 +1,8 @@
 import { parsePrUrl } from './pr-url'
 
-export type ReviewStatus = 'approved' | 'commented' | 'failed'
+const REVIEW_STATUSES = ['approved', 'commented', 'failed'] as const
+
+export type ReviewStatus = (typeof REVIEW_STATUSES)[number]
 
 export type Payload =
   | { v: 1; type: 'review-request'; body: { prUrl: string } }
@@ -12,8 +14,6 @@ export type ParsedPayload =
 
 export const SUMMARY_MAX_LENGTH = 500
 
-const REVIEW_STATUSES: readonly string[] = ['approved', 'commented', 'failed']
-
 const unsupported: ParsedPayload = { ok: false, reason: 'unsupported' }
 const invalid: ParsedPayload = { ok: false, reason: 'invalid-payload' }
 
@@ -24,6 +24,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function hasExactKeys(record: Record<string, unknown>, keys: string[]): boolean {
   const actual = Object.keys(record)
   return actual.length === keys.length && keys.every((key) => key in record)
+}
+
+function isReviewStatus(value: unknown): value is ReviewStatus {
+  return REVIEW_STATUSES.some((status) => status === value)
 }
 
 function isPrUrl(value: unknown): value is string {
@@ -40,11 +44,11 @@ function parseReviewResult(body: unknown): ParsedPayload {
   if (!isRecord(body) || !hasExactKeys(body, ['prUrl', 'status', 'summary'])) return invalid
   const { prUrl, status, summary } = body
   if (!isPrUrl(prUrl)) return invalid
-  if (typeof status !== 'string' || !REVIEW_STATUSES.includes(status)) return invalid
+  if (!isReviewStatus(status)) return invalid
   if (typeof summary !== 'string' || summary.length > SUMMARY_MAX_LENGTH) return invalid
   return {
     ok: true,
-    payload: { v: 1, type: 'review-result', body: { prUrl, status: status as ReviewStatus, summary } },
+    payload: { v: 1, type: 'review-result', body: { prUrl, status, summary } },
   }
 }
 

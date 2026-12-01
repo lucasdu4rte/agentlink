@@ -25,6 +25,7 @@ test.each([
   'https://github.com/labflix/api/issues/42',
   'https://github.com/labflix/api/pull/0',
   'https://github.com/labflix/api/pull/abc',
+  'https://github.com/labflix/api/pull/9007199254740993',
   'not a url',
 ])('rejects %s', (url) => expect(parsePrUrl(url)).toBeNull())
 

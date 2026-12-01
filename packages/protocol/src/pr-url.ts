@@ -21,5 +21,6 @@ export function parsePrUrl(url: string): PrRef | null {
   if (!PR_NUMBER_PATTERN.test(rawNumber)) return null
 
   const number = Number(rawNumber)
+  if (!Number.isSafeInteger(number)) return null
   return { owner, repo, number, canonicalUrl: `https://github.com/${owner}/${repo}/pull/${number}` }
 }
