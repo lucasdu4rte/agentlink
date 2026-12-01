@@ -188,6 +188,41 @@ describe('websocket delivery', () => {
       expect(JSON.parse(await second.next())).toEqual(frame(message))
     }))
 
+  test('a message enqueued right after a replace is stored and reaches the new socket', () =>
+    finish(async () => {
+      const [alice, bob] = await pairedPair()
+      await connect(alice)
+      const second = await connect(alice)
+
+      const message = envelope('bob', 'alice', 'm1')
+      expect((await post(bob, alice, message)).status).toBe(202)
+
+      expect(JSON.parse(await second.next())).toEqual(frame(message))
+      expect(await pending(alice)).toEqual([message])
+    }))
+
+  test('a socket that throws on send does not fail the enqueue or skip later sockets', () =>
+    finish(async () => {
+      const [alice] = await pairedPair()
+      const live = await connect(alice)
+      const dying = { send: () => { throw new TypeError('socket is closing') }, close: () => { throw new TypeError('socket is closing') } }
+
+      const stub = env.MAILBOX.get(env.MAILBOX.idFromName('alice'))
+      const result = await runInDurableObject(stub, async (mailbox, state) => {
+        const original = state.getWebSockets.bind(state)
+        state.getWebSockets = () => [dying as unknown as WebSocket, ...original()]
+        try {
+          return await mailbox.enqueue(envelope('bob', 'alice', 'm1'), 'bob')
+        } finally {
+          state.getWebSockets = original
+        }
+      })
+
+      expect(result).toBe('queued')
+      expect(JSON.parse(await live.next())).toEqual(frame(envelope('bob', 'alice', 'm1')))
+      expect(await pending(alice)).toEqual([envelope('bob', 'alice', 'm1')])
+    }))
+
   test('upgrade without a valid signature is rejected with 401', async () => {
     const [alice] = await pairedPair()
 

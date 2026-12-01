@@ -11,6 +11,10 @@ export const PAIRING_CODE_TTL_MS = 600_000
 export const PAIRING_ATTEMPTS = 5
 export const MESSAGE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 export const MAX_PENDING = 500
+const REPLACED_CLOSE_CODE = 4000
+const REPLACED_CLOSE_REASON = 'replaced'
+const NORMAL_CLOSE_CODE = 1000
+const APPLICATION_CLOSE_CODES = { min: 3000, max: 4999 }
 const PAIRING_CODE_DIGITS = 6
 const PAIRING_CODE_SPACE = 10 ** PAIRING_CODE_DIGITS
 const UINT32_RANGE = 2 ** 32
@@ -54,12 +58,20 @@ function codesMatch(provided: string, expected: string): boolean {
   return providedBytes.length === expectedBytes.length && crypto.subtle.timingSafeEqual(providedBytes, expectedBytes)
 }
 
-const REPLACED_CLOSE_CODE = 4000
-const REPLACED_CLOSE_REASON = 'replaced'
-const NORMAL_CLOSE_CODE = 1000
-
 function sendMessageFrame(socket: WebSocket, envelope: Envelope): void {
   socket.send(JSON.stringify({ type: 'message', envelope }))
+}
+
+function closeCodeToEcho(code: number): number {
+  const isApplicationCode = code >= APPLICATION_CLOSE_CODES.min && code <= APPLICATION_CLOSE_CODES.max
+  return code === NORMAL_CLOSE_CODE || isApplicationCode ? code : NORMAL_CLOSE_CODE
+}
+
+// The queue is the source of truth: a socket that is already closing is redelivered to on the next connect.
+function skippingDeadSocket(action: () => void): void {
+  try {
+    action()
+  } catch {}
 }
 
 function ackedId(frame: string): string | null {
@@ -80,7 +92,7 @@ export class Mailbox extends DurableObject<Env> {
   }
 
   override async fetch(_request: Request): Promise<Response> {
-    for (const previous of this.ctx.getWebSockets()) previous.close(REPLACED_CLOSE_CODE, REPLACED_CLOSE_REASON)
+    for (const previous of this.ctx.getWebSockets()) skippingDeadSocket(() => previous.close(REPLACED_CLOSE_CODE, REPLACED_CLOSE_REASON))
     const { 0: client, 1: server } = new WebSocketPair()
     this.ctx.acceptWebSocket(server)
     for (const envelope of this.listMessages()) sendMessageFrame(server, envelope)
@@ -94,8 +106,7 @@ export class Mailbox extends DurableObject<Env> {
   }
 
   override webSocketClose(socket: WebSocket, code: number): void {
-    const echoable = code >= NORMAL_CLOSE_CODE && code !== 1005 && code !== 1006 && code !== 1015
-    socket.close(echoable ? code : NORMAL_CLOSE_CODE)
+    socket.close(closeCodeToEcho(code))
   }
 
   register(identity: PublicIdentity): 'created' | 'taken' {
@@ -173,7 +184,7 @@ export class Mailbox extends DurableObject<Env> {
     if (this.pendingCount() >= MAX_PENDING) return 'full'
     sql.exec('INSERT INTO messages (id, sender, envelope, received_at) VALUES (?, ?, ?, ?)', envelope.id, sender, JSON.stringify(envelope), Date.now())
     await this.scheduleExpiry()
-    for (const socket of this.ctx.getWebSockets()) sendMessageFrame(socket, envelope)
+    for (const socket of this.ctx.getWebSockets()) skippingDeadSocket(() => sendMessageFrame(socket, envelope))
     return 'queued'
   }
 
