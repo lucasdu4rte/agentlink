@@ -20,7 +20,7 @@ export function createFakeGitHub(): FakeGitHub {
     prs,
     reviews,
     addPr: (pr) => {
-      const url = `https://github.com/${pr.owner}/${pr.repo}/pull/${pr.number}`
+      const url = parsePrUrl(`https://github.com/${pr.owner}/${pr.repo}/pull/${pr.number}`)!.canonicalUrl
       prs.set(url, pr)
       return url
     },

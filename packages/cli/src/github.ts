@@ -33,6 +33,7 @@ export interface GitHub {
 
 export interface ExecOptions {
   env?: Record<string, string>
+  unsetEnv?: string[]
   input?: string
 }
 
@@ -48,8 +49,10 @@ export interface GitHubOptions {
   ghUser?: string
   exec?: Exec
   ghBin?: string
+  env?: NodeJS.ProcessEnv
 }
 
+const INHERITED_TOKEN_VARIABLES = ['GH_TOKEN', 'GITHUB_TOKEN']
 const PR_FIELDS = 'author,state,baseRefName,headRefOid,statusCheckRollup,number,url'
 const FAILED_RESULTS = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE'])
 const PASSED_RESULTS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED'])
@@ -57,23 +60,25 @@ const PENDING_STATES = new Set(['PENDING', 'EXPECTED'])
 const PR_STATES = new Set(['OPEN', 'CLOSED', 'MERGED'])
 
 export const defaultExec: Exec = async (command, args, options = {}) => {
-  const process = Bun.spawn([command, ...args], {
-    env: { ...Bun.env, ...options.env },
+  const inherited = { ...Bun.env }
+  for (const name of options.unsetEnv ?? []) delete inherited[name]
+  const child = Bun.spawn([command, ...args], {
+    env: { ...inherited, ...options.env },
     stdin: options.input === undefined ? 'ignore' : new TextEncoder().encode(options.input),
     stdout: 'pipe',
     stderr: 'pipe',
   })
   const [stdout, stderr, code] = await Promise.all([
-    new Response(process.stdout).text(),
-    new Response(process.stderr).text(),
-    process.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
   ])
   return { code, stdout, stderr }
 }
 
 export function createGitHub(options: GitHubOptions = {}): GitHub {
   const exec = options.exec ?? defaultExec
-  const ghBin = Bun.env.AGENTLINK_GH_BIN || options.ghBin || 'gh'
+  const ghBin = options.env?.AGENTLINK_GH_BIN || options.ghBin || 'gh'
   let cachedToken: Promise<string> | undefined
 
   async function run(args: string[], runOptions?: ExecOptions): Promise<ExecResult> {
@@ -89,7 +94,7 @@ export function createGitHub(options: GitHubOptions = {}): GitHub {
 
   async function fetchToken(): Promise<string> {
     const args = options.ghUser === undefined ? ['auth', 'token'] : ['auth', 'token', '--user', options.ghUser]
-    const result = await run(args)
+    const result = await run(args, { unsetEnv: INHERITED_TOKEN_VARIABLES })
     const token = result.stdout.trim()
     if (result.code !== 0 || token === '') {
       throw new GitHubError('gh-unauthenticated', 'GitHub CLI is not authenticated. Run `gh auth login`.')

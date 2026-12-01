@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { createGitHub, GitHubError, type Exec, type ExecResult, type PullRequestInfo } from './github'
 
 interface Call {
   command: string
   args: string[]
   env?: Record<string, string>
+  unsetEnv?: string[]
   input?: string
 }
 
@@ -46,16 +47,6 @@ function ghFake(prJson: string = viewJson()) {
   })
 }
 
-let savedBin: string | undefined
-beforeEach(() => {
-  savedBin = Bun.env.AGENTLINK_GH_BIN
-  delete Bun.env.AGENTLINK_GH_BIN
-})
-afterEach(() => {
-  if (savedBin === undefined) delete Bun.env.AGENTLINK_GH_BIN
-  else Bun.env.AGENTLINK_GH_BIN = savedBin
-})
-
 test('viewPr maps gh json to PullRequestInfo', async () => {
   const { exec, calls } = ghFake()
   const info = await createGitHub({ exec }).viewPr(`${URL}/files`)
@@ -90,8 +81,18 @@ test.each<[string, unknown[], PullRequestInfo['checks']]>([
 })
 
 test('maps MERGED and CLOSED states', async () => {
-  const { exec } = ghFake(viewJson({ state: 'MERGED' }))
-  expect((await createGitHub({ exec }).viewPr(URL)).state).toBe('MERGED')
+  const merged = ghFake(viewJson({ state: 'MERGED' }))
+  expect((await createGitHub({ exec: merged.exec }).viewPr(URL)).state).toBe('MERGED')
+  const closed = ghFake(viewJson({ state: 'CLOSED' }))
+  expect((await createGitHub({ exec: closed.exec }).viewPr(URL)).state).toBe('CLOSED')
+})
+
+test('the token lookup removes inherited GH_TOKEN and GITHUB_TOKEN so --user is honored', async () => {
+  const { exec, calls } = ghFake()
+  await createGitHub({ exec, ghUser: 'luoduarte' }).viewPr(URL)
+  expect(calls[0]?.args).toEqual(['auth', 'token', '--user', 'luoduarte'])
+  expect(calls[0]?.unsetEnv).toEqual(['GH_TOKEN', 'GITHUB_TOKEN'])
+  expect(calls[1]?.unsetEnv).toBeUndefined()
 })
 
 test('an invalid URL is not-found and never reaches gh', async () => {
@@ -226,9 +227,8 @@ test('the review body is never passed as a command line argument', async () => {
 })
 
 test('AGENTLINK_GH_BIN overrides ghBin', async () => {
-  Bun.env.AGENTLINK_GH_BIN = '/custom/gh'
   const { exec, calls } = ghFake()
-  await createGitHub({ ghBin: '/other/gh', exec }).viewPr(URL)
+  await createGitHub({ ghBin: '/other/gh', exec, env: { AGENTLINK_GH_BIN: '/custom/gh' } }).viewPr(URL)
   expect(new Set(calls.map((call) => call.command))).toEqual(new Set(['/custom/gh']))
 })
 

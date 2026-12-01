@@ -45,7 +45,7 @@ function createDeps(env: NodeJS.ProcessEnv): { deps: Deps; dispose(): void } {
     env,
     config: { load: () => loadConfig(configDir), save: (config) => saveConfig(configDir, config) },
     secrets,
-    github: lazyGitHub(() => createGitHub({ ghUser: loadConfig(configDir).github.ghUser })),
+    github: lazyGitHub(() => createGitHub({ ghUser: loadConfig(configDir).github.ghUser, env })),
     keys: keyAccessFor(secrets),
     store: async () => {
       store ??= new MessageStore(join(configDir, 'messages.db'), await loadOrCreateStorageKey(secrets))
