@@ -1,0 +1,36 @@
+import type { Deps } from '../deps'
+import { describeRelayError } from '../errors'
+import { RelayError } from '../relay-client'
+import type { MessageState } from '../store'
+import { parseCommand, requirePositionals } from './args'
+import { openSession, type Session } from './session'
+
+const USAGE = 'Uso: agentlink status'
+const STATES: MessageState[] = ['pending', 'processing', 'done', 'failed', 'unsupported']
+
+async function describeConnection(session: Session): Promise<string> {
+  try {
+    const { pending } = await session.client.mailboxStatus()
+    return `conectado (${pending} mensagem(ns) aguardando no relay)`
+  } catch (error) {
+    if (!(error instanceof RelayError)) throw error
+    return `com problema: ${describeRelayError(error)}`
+  }
+}
+
+export async function status(args: string[], deps: Deps): Promise<void> {
+  const { positionals } = parseCommand(args, {}, USAGE)
+  requirePositionals(positionals, 0, USAGE)
+  const session = await openSession(deps)
+  const store = await deps.store()
+  const messages = store.list()
+
+  deps.stdout(`Apelido: ${session.config.handle}`)
+  deps.stdout(`Relay: ${session.config.relayUrl}`)
+  deps.stdout(`Conexão: ${await describeConnection(session)}`)
+  const peers = Object.entries(session.config.peers)
+  deps.stdout(peers.length === 0 ? 'Pares: nenhum' : 'Pares:')
+  for (const [handle, peer] of peers) deps.stdout(`  ${handle} (GitHub: ${peer.githubLogin})`)
+  deps.stdout('Mensagens locais:')
+  for (const state of STATES) deps.stdout(`  ${state}: ${messages.filter((message) => message.state === state).length}`)
+}

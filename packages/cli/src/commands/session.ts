@@ -1,0 +1,46 @@
+import { fingerprint, toPublicIdentity, type DeviceKeys, type PublicIdentity } from '@agentlink/protocol'
+import type { Config } from '../config'
+import type { Deps } from '../deps'
+import { CliError } from '../errors'
+import type { RelayClient } from '../relay-client'
+
+const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/
+const GITHUB_LOGIN_ATTEMPTS = 3
+
+export interface Session {
+  config: Config
+  keys: DeviceKeys
+  self: PublicIdentity
+  client: RelayClient
+}
+
+export async function openSession(deps: Deps): Promise<Session> {
+  const config = deps.config.load()
+  const keys = await deps.keys.load()
+  if (keys === null) throw new CliError('Este dispositivo ainda não tem chaves. Rode `agentlink init <apelido> --relay <url>` primeiro.')
+  return {
+    config,
+    keys,
+    self: toPublicIdentity(config.handle, keys),
+    client: deps.relay(config.relayUrl, config.handle, keys),
+  }
+}
+
+async function askGithubLogin(deps: Deps, peerHandle: string): Promise<string> {
+  for (let attempt = 0; attempt < GITHUB_LOGIN_ATTEMPTS; attempt += 1) {
+    const answer = (await deps.prompt(`Login do GitHub de ${peerHandle}: `)).trim()
+    if (GITHUB_LOGIN.test(answer)) return answer
+    deps.stderr('Login do GitHub inválido. Use só letras, números e hífens.')
+  }
+  throw new CliError(`Login do GitHub de ${peerHandle} não informado. O pareamento já existe no relay; rode o pareamento de novo para gravar o par.`)
+}
+
+export async function rememberPeer(deps: Deps, session: Session, peer: PublicIdentity): Promise<void> {
+  const githubLogin = await askGithubLogin(deps, peer.handle)
+  const peers = { ...session.config.peers, [peer.handle]: { githubLogin, signPublic: peer.signPublic, boxPublic: peer.boxPublic } }
+  deps.config.save({ ...session.config, peers })
+  deps.stdout(`Pareado com ${peer.handle} (GitHub: ${githubLogin}).`)
+  deps.stdout(`Fingerprint: ${fingerprint(session.self, peer)}`)
+  deps.stdout('Compare este fingerprint com o que aparece para a outra pessoa, por outro canal (voz ou chat).')
+  deps.stdout(`Se forem diferentes, rode \`agentlink unpair ${peer.handle}\`.`)
+}
