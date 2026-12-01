@@ -115,10 +115,15 @@ A branch de destino é a chave em `[modes]`; as que não aparecem usam `default`
 | `run <id>` | libera um pedido manual; sem `watch` ativo, executa a revisão |
 | `decline <id>` | recusa um pedido e avisa o autor |
 | `watch` | recebe pedidos e revisa um de cada vez (Ctrl+C encerra) |
-| `service install` / `service uninstall` | inicia o `watch` a cada login |
+| `service install` / `service uninstall` | inicia o `watch` a cada login (veja abaixo) |
 | `skill install [--force]` | instala a skill no Claude Code |
 
 Códigos de saída: `0` ok, `1` erro, `2` uso incorreto, `3` revisão desatualizada (o PR recebeu commits novos).
+
+### Serviço de login
+
+- **macOS:** `service install` cria um agente do `launchd` com `RunAtLoad` e `KeepAlive` (`SuccessfulExit = false`). O `watch` sobe a cada login e o `launchd` o reinicia, com intervalo mínimo de 30 s, sempre que ele terminar com erro.
+- **Windows:** `service install` cria a tarefa agendada `agentlink-watch` (gatilho: logon) e a inicia na hora. A tarefa **não reinicia o `watch` se ele cair**: até o próximo login, nada é revisado. Depois de uma queda, rode `schtasks /Run /TN agentlink-watch` (ou `agentlink watch` num terminal). Os pedidos que chegarem nesse intervalo ficam no relay por até 7 dias.
 
 ## Confinamento do agente revisor
 
@@ -196,6 +201,6 @@ O binário `dist/agentlink-windows-x64.exe` compila, mas nada abaixo foi executa
 2. **`init` e `status`.** `agentlink init luis --relay <url>` e depois `agentlink status`. Esperado: `Registrado como luis`; `status` mostra `Conexão: conectado`. Em `Painel de Controle > Gerenciador de Credenciais > Credenciais do Windows`, entradas do serviço `agentlink` (`device-keys` e `storage-key`).
 3. **Pareamento e fingerprint** com o Lucas: os dois lados devem exibir o mesmo fingerprint (seis grupos de cinco dígitos), e `agentlink status` deve repetir esse valor ao lado do par.
 4. **Notificação.** Com um pedido para uma branch em modo `manual`, o `watch` deve mostrar um balão "agentlink: revisão aguardando você" na bandeja. Sem balão, a notificação (PowerShell `NotifyIcon`) não funciona nessa máquina.
-5. **`service install`.** `agentlink service install`, depois `schtasks /Query /TN agentlink-watch`. Esperado: tarefa listada, estado `Pronto`/`Em execução`. Faça logoff e login: `agentlink status` deve mostrar o relay conectado sem abrir um terminal; confira que o `watch` está rodando no Gerenciador de Tarefas. `agentlink service uninstall` deve remover a tarefa (`schtasks /Query /TN agentlink-watch` passa a falhar).
+5. **`service install`.** `agentlink service install`, depois `schtasks /Query /TN agentlink-watch`. Esperado: tarefa listada, estado `Pronto`/`Em execução`. Faça logoff e login: `agentlink status` deve mostrar o relay conectado sem abrir um terminal; confira que o `watch` está rodando no Gerenciador de Tarefas. Encerre o processo `agentlink.exe` pelo Gerenciador de Tarefas e confirme que ele **não** volta sozinho (comportamento esperado no Windows); `schtasks /Run /TN agentlink-watch` deve subi-lo de novo. `agentlink service uninstall` deve remover a tarefa (`schtasks /Query /TN agentlink-watch` passa a falhar).
 6. **Encerramento do runner (process group).** No Windows o runner é encerrado sem grupo de processos (`child.kill`), então um agente que dispara subprocessos pode deixar netos vivos após o tempo limite. Teste: configure `[runner] command = ["powershell", "-Command", "Start-Process ping -ArgumentList '-t','127.0.0.1'; Start-Sleep 600"]`, envie um pedido, e force o tempo limite (ou Ctrl+C duas vezes no `watch`). Esperado: o `powershell` termina; verifique no Gerenciador de Tarefas se o `PING.EXE` também terminou. Se sobrar, é preciso encerrar a árvore com `taskkill /T /F /PID <pid>`.
 7. **Revisão de ponta a ponta** com `gh` autenticado: o Lucas envia um PR para `dev`; o `watch` do Luis deve publicar a aprovação e o Lucas receber `approved` em `agentlink history`.
