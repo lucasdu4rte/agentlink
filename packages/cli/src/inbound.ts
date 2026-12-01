@@ -55,7 +55,7 @@ const STATUS_LABELS: Record<ReviewStatus, string> = {
 }
 
 const LINE_BREAKS = /[\t\n\r]+/g
-const UNSAFE_CHARACTERS = /[\p{Cc}‪-‮⁦-⁩]/gu
+const UNSAFE_CHARACTERS = /[\p{Cc}\p{Cf}\u2028\u2029]/gu
 const LOGGED_FIELD_MAX_LENGTH = 64
 
 export function sanitizeText(text: string): string {
@@ -155,13 +155,12 @@ async function handleRequest(messaging: Messaging, envelope: Envelope, request: 
     pr = await deps.github.viewPr(prUrl)
   } catch (error) {
     if (!(error instanceof GitHubError)) throw error
-    return failRequest(messaging, envelope, payload, GITHUB_FAILURE_TEXTS[error.code], { kind: 'failed', id: envelope.id, error: GITHUB_FAILURE_TEXTS[error.code] })
+    return failRequest(messaging, envelope, payload, { kind: 'github-unavailable', error: GITHUB_FAILURE_TEXTS[error.code] })
   }
 
   const decision = evaluateRequest({ config: session.config, peer: envelope.from, pr })
   if (decision.decision === 'reject') {
-    const outcome: InboundOutcome = { kind: 'rejected', id: envelope.id, reason: decision.reason }
-    return failRequest(messaging, envelope, payload, describeReason(decision.reason), outcome)
+    return failRequest(messaging, envelope, payload, { kind: 'policy-rejected', reason: decision.reason })
   }
 
   const inserted = store.insert({ id: envelope.id, direction: 'in', peer: envelope.from, payload, state: 'pending' })
@@ -171,14 +170,15 @@ async function handleRequest(messaging: Messaging, envelope: Envelope, request: 
   return { kind: 'held', id: envelope.id }
 }
 
-async function failRequest(
-  messaging: Messaging,
-  envelope: Envelope,
-  payload: ReviewRequest,
-  reason: string,
-  outcome: InboundOutcome,
-): Promise<InboundOutcome> {
+type RequestFailure = { kind: 'github-unavailable'; error: string } | { kind: 'policy-rejected'; reason: RejectReason }
+
+async function failRequest(messaging: Messaging, envelope: Envelope, payload: ReviewRequest, failure: RequestFailure): Promise<InboundOutcome> {
   const { store } = messaging
+  const reason = failure.kind === 'policy-rejected' ? describeReason(failure.reason) : failure.error
+  const outcome: InboundOutcome =
+    failure.kind === 'policy-rejected'
+      ? { kind: 'rejected', id: envelope.id, reason: failure.reason }
+      : { kind: 'failed', id: envelope.id, error: failure.error }
   await sendResultTo(messaging, envelope.from, payload.body.prUrl, 'failed', reason)
   const inserted = store.insert({ id: envelope.id, direction: 'in', peer: envelope.from, payload, state: 'failed' })
   if (inserted === 'duplicate') return { kind: 'duplicate', id: envelope.id }

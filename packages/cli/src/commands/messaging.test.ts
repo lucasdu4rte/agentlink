@@ -191,6 +191,11 @@ test('history with an invalid --since is a usage error', async () => {
   expect(await luis.run('history', '--since', 'yesterday')).toBe(2)
 })
 
+test.each(['7', '2026', '99999999999d', '99999999999999999h'])('history with --since %s is a usage error', async (since) => {
+  expect(await luis.run('history', '--since', since)).toBe(2)
+  expect(luis.stderr.join('\n')).toContain('Valor inválido para --since')
+})
+
 test('ack on an unknown id exits 1', async () => {
   expect(await lucas.run('ack', 'nope')).toBe(1)
   expect(lucas.stderr.join('\n')).toContain('não encontrada')

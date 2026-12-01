@@ -231,6 +231,17 @@ test('a summary with control characters is stored and notified with them strippe
   expect(luis.notifications[0]?.body).toBe(`${PR_URL}: comentado. ok[31m red second line`)
 })
 
+test('a summary with invisible format characters and line separators is stored with them stripped', async () => {
+  const author = await messagingOf(luis)
+  const hostile = 'ap\u200Bpro\u2060ved\u2028all\u2029good\uFEFF'
+  const envelope = await seal(lucas, luis, { v: 1, type: 'review-result', body: { prUrl: PR_URL, status: 'commented', summary: hostile } })
+
+  await handleEnvelope(author, envelope)
+
+  const stored = author.store.get(envelope.id)?.payload
+  expect(stored?.type === 'review-result' && stored.body.summary).toBe('approvedallgood')
+})
+
 test.each([
   ['gh-missing', 'gh não está instalado na máquina do revisor'],
   ['gh-unauthenticated', 'gh não está autenticado na máquina do revisor'],

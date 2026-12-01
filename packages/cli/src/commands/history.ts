@@ -6,14 +6,16 @@ import { formatView, toView } from './messages-view'
 
 const USAGE = 'Uso: agentlink history [--peer <par>] [--since <data ISO ou 7d ou 12h>] [--json]'
 const RELATIVE_SINCE = /^(\d+)([dh])$/
+const BARE_NUMBER = /^\d+$/
 const UNIT_MS = { d: 86_400_000, h: 3_600_000 }
 
 function parseSince(text: string, now: Date): Date {
+  const invalid = () => new UsageError(`Valor inválido para --since: ${text}\n${USAGE}`)
+  if (BARE_NUMBER.test(text)) throw invalid()
   const relative = RELATIVE_SINCE.exec(text)
-  if (relative !== null) return new Date(now.getTime() - Number(relative[1]) * UNIT_MS[relative[2] as 'd' | 'h'])
-  const absolute = new Date(text)
-  if (Number.isNaN(absolute.getTime())) throw new UsageError(`Valor inválido para --since: ${text}\n${USAGE}`)
-  return absolute
+  const since = relative === null ? new Date(text) : new Date(now.getTime() - Number(relative[1]) * UNIT_MS[relative[2] as 'd' | 'h'])
+  if (Number.isNaN(since.getTime())) throw invalid()
+  return since
 }
 
 export async function history(args: string[], deps: Deps): Promise<void> {
