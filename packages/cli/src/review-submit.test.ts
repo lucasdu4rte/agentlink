@@ -518,3 +518,51 @@ test('review show prints readable lines and exits 1 for an unknown id', async ()
   expect(lucas.stdout.join('\n')).toContain(PR_URL)
   expect(await lucas.run('review', 'show', 'missing')).toBe(1)
 })
+
+function claimedWhileFetching(messaging: Messaging, id: string, pr: PullRequestInfo): void {
+  lucas.github.viewPr = async () => {
+    messaging.store.update(id, { state: 'submitting' })
+    return pr
+  }
+}
+
+test.each([
+  ['a closed PR', { state: 'CLOSED' as const }],
+  ['a PR retargeted to production', { baseRefName: 'production' }],
+  ['new commits', { headRefOid: 'def' }],
+])('%s does not overwrite a claim made by another submit', async (_name, change) => {
+  const { id, messaging } = await processingRequest()
+  claimedWhileFetching(messaging, id, pullRequest(change))
+  lucas.notifications.length = 0
+
+  expect(await submitReview(messaging, approve(id))).toEqual({ kind: 'refused', reason: 'not-processing' })
+
+  expect(messaging.store.get(id)).toMatchObject({ state: 'submitting', error: null })
+  expect(relay.queued('luis')).toEqual([])
+  expect(lucas.notifications).toEqual([])
+})
+
+test('a stale requeue of a manual request clears the release and asks the owner again', async () => {
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+  const id = await receivedRequest()
+  await lucas.run('run', id)
+  const messaging = await openMessaging(lucas.deps)
+  await startReview(messaging, id)
+  lucas.github.addPr(pullRequest({ baseRefName: 'production', headRefOid: 'def' }))
+  lucas.notifications.length = 0
+
+  expect(await submitReview(messaging, approve(id))).toEqual({ kind: 'stale' })
+
+  expect(messaging.store.get(id)).toMatchObject({ state: 'pending', headSha: null, released: false })
+  expect(lucas.notifications).toEqual([{ title: 'agentlink: revisão aguardando você', body: `luis pediu revisão de ${PR_URL}` }])
+})
+
+test('a stale requeue of an automatic request keeps it silent', async () => {
+  const { id, messaging } = await processingRequest()
+  lucas.github.addPr(pullRequest({ headRefOid: 'def' }))
+  lucas.notifications.length = 0
+
+  expect(await submitReview(messaging, approve(id))).toEqual({ kind: 'stale' })
+
+  expect(lucas.notifications).toEqual([])
+})

@@ -71,13 +71,18 @@ export function isMissingRelease(decision: PolicyDecision, request: StoredMessag
   return decision.decision === 'manual' && !request.released
 }
 
-async function requeueAwaitingRelease(messaging: Messaging, request: StoredMessage & { payload: { type: 'review-request' } }): Promise<void> {
-  requeue(messaging, request.id)
-  await notifyAwaitingRelease(messaging.deps, request.peer, request.payload.body.prUrl)
+type IncomingRequest = StoredMessage & { payload: { type: 'review-request' } }
+
+function requeue(messaging: Messaging, id: string, changes: { released?: false } = {}): boolean {
+  if (!messaging.store.transition(id, 'processing', 'pending')) return false
+  messaging.store.update(id, { headSha: null, ...changes })
+  return true
 }
 
-function requeue(messaging: Messaging, id: string): void {
-  messaging.store.update(id, { state: 'pending', headSha: null })
+async function requeueAwaitingRelease(messaging: Messaging, request: IncomingRequest, changes: { released?: false } = {}): Promise<boolean> {
+  if (!requeue(messaging, request.id, changes)) return false
+  await notifyAwaitingRelease(messaging.deps, request.peer, request.payload.body.prUrl)
+  return true
 }
 
 export async function startReview(messaging: Messaging, id: string): Promise<{ prUrl: string; headSha: string }> {
@@ -139,16 +144,17 @@ export async function submitReview(
   const pr = await fetchPullRequest(deps.github, request.payload.body.prUrl)
   const decision = evaluateRequest({ config: session.config, peer: request.peer, pr })
   if (decision.decision === 'reject') {
+    if (!store.transition(input.id, 'processing', 'failed')) return { kind: 'refused', reason: 'not-processing' }
     await rejectReview(messaging, input.id, decision.reason)
     return { kind: 'refused', reason: decision.reason }
   }
   if (isMissingRelease(decision, request)) {
-    await requeueAwaitingRelease(messaging, request)
+    if (!(await requeueAwaitingRelease(messaging, request))) return { kind: 'refused', reason: 'not-processing' }
     return { kind: 'refused', reason: 'not-released' }
   }
   if (pr.headRefOid !== request.headSha) {
-    requeue(messaging, input.id)
-    return { kind: 'stale' }
+    const requeued = decision.decision === 'manual' ? await requeueAwaitingRelease(messaging, request, { released: false }) : requeue(messaging, input.id)
+    return requeued ? { kind: 'stale' } : { kind: 'refused', reason: 'not-processing' }
   }
   if (!store.transition(input.id, 'processing', 'submitting')) return { kind: 'refused', reason: 'not-processing' }
 
