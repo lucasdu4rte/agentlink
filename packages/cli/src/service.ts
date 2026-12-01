@@ -15,6 +15,7 @@ export interface ServiceHost {
   home: string
   uid: number
   exec: Exec
+  entryPath: string
 }
 
 export function defaultServiceHost(): ServiceHost {
@@ -24,6 +25,7 @@ export function defaultServiceHost(): ServiceHost {
     home: homedir(),
     uid: process.getuid?.() ?? 0,
     exec: defaultExec,
+    entryPath: Bun.main,
   }
 }
 
@@ -33,7 +35,38 @@ function escapeXml(text: string): string {
   return text.replace(/[&<>"']/g, (char) => XML_ESCAPES[char] as string)
 }
 
-export function launchdPlist(executablePath: string, logDir: string): string {
+const FALLBACK_PATH = '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
+const UNSAFE_WINDOWS_HOME = /["&|<>^%]/
+const BOOTSTRAP_ATTEMPTS = 3
+const BOOTSTRAP_PAUSE_MS = 1000
+
+export interface ServiceEnvironment {
+  path: string
+  agentlinkHome?: string
+}
+
+export function serviceEnvironment(env: NodeJS.ProcessEnv): ServiceEnvironment {
+  const path = env.PATH === undefined || env.PATH === '' ? FALLBACK_PATH : env.PATH
+  const agentlinkHome = env.AGENTLINK_HOME === undefined || env.AGENTLINK_HOME === '' ? undefined : env.AGENTLINK_HOME
+  return { path, agentlinkHome }
+}
+
+function environmentVariablesXml(environment: ServiceEnvironment): string {
+  const home =
+    environment.agentlinkHome === undefined
+      ? ''
+      : `
+    <key>AGENTLINK_HOME</key>
+    <string>${escapeXml(environment.agentlinkHome)}</string>`
+  return `  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>${escapeXml(environment.path)}</string>${home}
+  </dict>
+`
+}
+
+export function launchdPlist(executablePath: string, logDir: string, environment: ServiceEnvironment = { path: FALLBACK_PATH }): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -48,8 +81,13 @@ export function launchdPlist(executablePath: string, logDir: string): string {
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
-  <true/>
-  <key>StandardOutPath</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+${environmentVariablesXml(environment)}  <key>StandardOutPath</key>
   <string>${escapeXml(join(logDir, 'watch.out.log'))}</string>
   <key>StandardErrorPath</key>
   <string>${escapeXml(join(logDir, 'watch.err.log'))}</string>
@@ -58,17 +96,20 @@ export function launchdPlist(executablePath: string, logDir: string): string {
 `
 }
 
-export function scheduledTaskArgs(executablePath: string): string[] {
-  return ['/Create', '/TN', SCHEDULED_TASK_NAME, '/SC', 'ONLOGON', '/RL', 'LIMITED', '/F', '/TR', `"${executablePath}" watch`]
+export function scheduledTaskArgs(executablePath: string, agentlinkHome?: string): string[] {
+  const action =
+    agentlinkHome === undefined ? `"${executablePath}" watch` : `cmd /c "set AGENTLINK_HOME=${agentlinkHome}&& "${executablePath}" watch"`
+  return ['/Create', '/TN', SCHEDULED_TASK_NAME, '/SC', 'ONLOGON', '/RL', 'LIMITED', '/F', '/TR', action]
 }
 
 function plistPath(home: string): string {
   return join(home, 'Library', 'LaunchAgents', `${SERVICE_LABEL}.plist`)
 }
 
-function assertCompiledBinary(executablePath: string): void {
-  const name = (executablePath.split(/[\\/]/).pop() ?? '').toLowerCase().replace(/\.exe$/, '')
-  if (name !== 'bun' && name !== 'node') return
+const EMBEDDED_ENTRY_PREFIX = /^(\/\$bunfs\/|[A-Za-z]:[\\/]~BUN[\\/])/
+
+function assertCompiledBinary(entryPath: string): void {
+  if (EMBEDDED_ENTRY_PREFIX.test(entryPath)) return
   throw new CliError('O serviço só pode ser instalado a partir do binário compilado do agentlink, não via bun.')
 }
 
@@ -88,23 +129,37 @@ async function installLaunchAgent(deps: Deps, host: ServiceHost): Promise<void> 
   ensurePrivateDir(logDir)
   const path = plistPath(host.home)
   mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, launchdPlist(host.executablePath, logDir))
+  writeFileSync(path, launchdPlist(host.executablePath, logDir, serviceEnvironment(deps.env)))
   await host.exec('launchctl', ['bootout', `gui/${host.uid}/${SERVICE_LABEL}`])
-  await runChecked(host, 'launchctl', ['bootstrap', `gui/${host.uid}`, path])
+  await bootstrapWithRetry(deps, host, path)
+}
+
+async function bootstrapWithRetry(deps: Deps, host: ServiceHost, path: string): Promise<void> {
+  const args = ['bootstrap', `gui/${host.uid}`, path]
+  for (let attempt = 1; attempt < BOOTSTRAP_ATTEMPTS; attempt++) {
+    const result = await host.exec('launchctl', args)
+    if (result.code === 0) return
+    await deps.sleep(BOOTSTRAP_PAUSE_MS)
+  }
+  await runChecked(host, 'launchctl', args)
 }
 
 async function installScheduledTask(deps: Deps, host: ServiceHost): Promise<void> {
-  ensurePrivateDir(join(deps.configDir, 'logs'))
-  await runChecked(host, 'schtasks', scheduledTaskArgs(host.executablePath))
+  const { agentlinkHome } = serviceEnvironment(deps.env)
+  if (agentlinkHome !== undefined && UNSAFE_WINDOWS_HOME.test(agentlinkHome)) {
+    throw new CliError('AGENTLINK_HOME contém caracteres não suportados no Windows (" & | < > ^ %). Use outro diretório.')
+  }
+  await runChecked(host, 'schtasks', scheduledTaskArgs(host.executablePath, agentlinkHome))
   await runChecked(host, 'schtasks', ['/Run', '/TN', SCHEDULED_TASK_NAME])
 }
 
 export async function installService(deps: Deps, host: ServiceHost = defaultServiceHost()): Promise<void> {
   if (host.platform !== 'darwin' && host.platform !== 'win32') throw unsupportedPlatform()
-  assertCompiledBinary(host.executablePath)
+  assertCompiledBinary(host.entryPath)
   if (host.platform === 'darwin') await installLaunchAgent(deps, host)
   else await installScheduledTask(deps, host)
   deps.stdout('Serviço instalado: o agentlink watch iniciará a cada login.')
+  deps.stdout('Se instalar o gh ou o claude em outro lugar depois, rode "agentlink service install" de novo.')
 }
 
 export async function uninstallService(deps: Deps, host: ServiceHost = defaultServiceHost()): Promise<void> {
