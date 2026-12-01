@@ -2,12 +2,11 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { env } from 'cloudflare:workers'
 import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test'
 import type { DeviceKeys, Envelope } from '@agentlink/protocol'
+import { Mailbox, MAX_PENDING, MESSAGE_TTL_MS } from '../src/mailbox'
+import { MAX_ENVELOPE_BYTES } from '../src/routes/messages'
 import { signed, useMailboxes } from './helpers'
 
 const DAY_MS = 24 * 60 * 60 * 1000
-const MESSAGE_TTL_MS = 7 * DAY_MS
-const MAX_ENVELOPE_BYTES = 16_384
-const MAX_PENDING = 500
 
 interface Party {
   handle: string
@@ -118,6 +117,36 @@ describe('message queue', () => {
     expect((await post(bob, alice, message)).status).toBe(202)
 
     expect(await fetchMessages(alice)).toEqual([message])
+  })
+
+  test('an id already queued from another sender is rejected with 409 and the stored message is untouched', async () => {
+    const [alice, bob] = await pairedPair()
+    const carol = await party('carol')
+    await pair(alice, carol)
+    const original = envelope('bob', 'alice', 'm1')
+    await post(bob, alice, original)
+
+    const response = await post(carol, alice, envelope('carol', 'alice', 'm1', { ciphertext: 'forged' }))
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error: 'id-conflict' })
+    expect(await fetchMessages(alice)).toEqual([original])
+  })
+
+  test('the same sender re-posting an id with different content stays 202 and keeps the original', async () => {
+    const [alice, bob] = await pairedPair()
+    const original = envelope('bob', 'alice', 'm1')
+    await post(bob, alice, original)
+
+    expect((await post(bob, alice, envelope('bob', 'alice', 'm1', { ciphertext: 'other' }))).status).toBe(202)
+    expect(await fetchMessages(alice)).toEqual([original])
+  })
+
+  test('posting to a handle that is not a valid handle answers 404 unknown-mailbox', async () => {
+    const bob = await party('bob')
+
+    const response = await call(bob, 'POST', '/v1/mailboxes/Not%20A%20Handle/messages', envelope('bob', 'Not A Handle', 'm1'))
+    expect(response.status).toBe(404)
+    expect(await response.json()).toEqual({ error: 'unknown-mailbox' })
   })
 
   test('ack removes the message and is idempotent for unknown ids', async () => {
@@ -238,12 +267,15 @@ describe('message queue', () => {
 
   test('a mailbox registered before the messages table existed still works', async () => {
     const [alice, bob] = await pairedPair()
-    await runInDurableObject(stubOf(alice), (_instance, state) => {
+    const restarted = await runInDurableObject(stubOf(alice), async (_instance, state) => {
       state.storage.sql.exec('DROP TABLE IF EXISTS messages')
+      const fresh = new Mailbox(state, env)
+      const before = fresh.listMessages()
+      const outcome = await fresh.enqueue(envelope('bob', 'alice', 'm1'), 'bob')
+      return { before, outcome }
     })
 
-    expect(await fetchMessages(alice)).toEqual([])
-    expect((await post(bob, alice, envelope('bob', 'alice', 'm1'))).status).toBe(202)
+    expect(restarted).toEqual({ before: [], outcome: 'queued' })
     expect(await storedIds(alice)).toEqual(['m1'])
   })
 })

@@ -16,7 +16,7 @@ const PAIRING_CODE_SPACE = 10 ** PAIRING_CODE_DIGITS
 const UINT32_RANGE = 2 ** 32
 const UNBIASED_LIMIT = UINT32_RANGE - (UINT32_RANGE % PAIRING_CODE_SPACE)
 
-export type EnqueueResult = 'queued' | 'not-paired' | 'full'
+export type EnqueueResult = 'queued' | 'not-paired' | 'full' | 'id-conflict'
 
 export type RedeemResult = { ok: true; identity: PublicIdentity } | { ok: false; reason: 'wrong-code' | 'code-expired' }
 
@@ -28,6 +28,10 @@ interface PairingRow extends Record<string, SqlStorageValue> {
 
 interface MessageRow extends Record<string, SqlStorageValue> {
   envelope: string
+}
+
+interface QueuedSenderRow extends Record<string, SqlStorageValue> {
+  sender: string
 }
 
 interface PeerRow extends Record<string, SqlStorageValue> {
@@ -51,6 +55,8 @@ function codesMatch(provided: string, expected: string): boolean {
 }
 
 export class Mailbox extends DurableObject<Env> {
+  private messagesTableReady = false
+
   register(identity: PublicIdentity): 'created' | 'taken' {
     if (this.getIdentity()) return 'taken'
     this.createSchema()
@@ -121,8 +127,8 @@ export class Mailbox extends DurableObject<Env> {
     if (!this.getIdentity() || !this.isPeer(sender)) return 'not-paired'
     this.ensureMessagesTable()
     const { sql } = this.ctx.storage
-    const alreadyQueued = sql.exec('SELECT 1 FROM messages WHERE id = ?', envelope.id).toArray().length > 0
-    if (alreadyQueued) return 'queued'
+    const existing = sql.exec<QueuedSenderRow>('SELECT sender FROM messages WHERE id = ?', envelope.id).toArray()[0]
+    if (existing) return existing.sender === sender ? 'queued' : 'id-conflict'
     if (this.pendingCount() >= MAX_PENDING) return 'full'
     sql.exec('INSERT INTO messages (id, sender, envelope, received_at) VALUES (?, ?, ?, ?)', envelope.id, sender, JSON.stringify(envelope), Date.now())
     await this.scheduleExpiry()
@@ -160,6 +166,7 @@ export class Mailbox extends DurableObject<Env> {
     const existed = this.getIdentity() !== null
     await this.ctx.storage.deleteAlarm()
     await this.ctx.storage.deleteAll()
+    this.messagesTableReady = false
     return existed
   }
 
@@ -200,8 +207,10 @@ export class Mailbox extends DurableObject<Env> {
   }
 
   private ensureMessagesTable(): void {
+    if (this.messagesTableReady) return
     this.ctx.storage.sql.exec(
       'CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, sender TEXT NOT NULL, envelope TEXT NOT NULL, received_at INTEGER NOT NULL)',
     )
+    this.messagesTableReady = true
   }
 }

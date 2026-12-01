@@ -21,6 +21,8 @@ export type ErrorCode =
   | 'invalid-envelope'
   | 'too-large'
   | 'mailbox-full'
+  | 'id-conflict'
+  | 'upgrade-required'
   | 'wrong-code'
   | 'code-expired'
   | 'not-found'
@@ -33,6 +35,10 @@ export function json(body: unknown, status = 200): Response {
 
 export function failure(error: ErrorCode, status: number): Response {
   return json({ error }, status)
+}
+
+export function accepted(): Response {
+  return new Response(null, { status: 202 })
 }
 
 export function noContent(): Response {
