@@ -41,6 +41,6 @@ export async function rememberPeer(deps: Deps, session: Session, peer: PublicIde
   deps.config.save({ ...session.config, peers })
   deps.stdout(`Pareado com ${peer.handle} (GitHub: ${githubLogin}).`)
   deps.stdout(`Fingerprint: ${fingerprint(session.self, peer)}`)
-  deps.stdout('Compare este fingerprint com o que aparece para a outra pessoa, por outro canal (voz ou chat).')
-  deps.stdout(`Se forem diferentes, rode \`agentlink unpair ${peer.handle}\`.`)
+  deps.stdout('Compare os seis grupos com o que aparece para a outra pessoa, por outro canal (voz ou chat).')
+  deps.stdout(`Se qualquer grupo for diferente, rode \`agentlink unpair ${peer.handle}\`.`)
 }

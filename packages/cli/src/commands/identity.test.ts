@@ -118,7 +118,8 @@ test('pair create + pair join leave both sides with the same fingerprint', async
   expect(await creating).toBe(0)
 
   expect(fingerprintPrinted(lucas)).toBe(fingerprintPrinted(luis))
-  expect(fingerprintPrinted(lucas)).toMatch(/^\d{4} \d{4} \d{4}$/)
+  expect(fingerprintPrinted(lucas)).toMatch(/^\d{5}( \d{5}){5}$/)
+  expect(lucas.stdout).toContain('Compare os seis grupos com o que aparece para a outra pessoa, por outro canal (voz ou chat).')
   expect(lucas.config().peers.luis?.githubLogin).toBe('luis-gh')
   expect(luis.config().peers.lucas?.githubLogin).toBe('lucas-gh')
   expect(lucas.config().peers.luis).toMatchObject({ signPublic: expect.any(String), boxPublic: expect.any(String) })
@@ -208,6 +209,7 @@ test('status shows the handle, relay, connection, peers and local message counts
   const creating = lucas.run('pair', 'create')
   await luis.run('pair', 'join', 'lucas', await codeShownBy(lucas))
   await creating
+  expect(fingerprintPrinted(lucas)).toBe(fingerprintPrinted(luis))
   const store = await lucas.deps.store()
   store.insert({ id: '01A', direction: 'in', peer: 'luis', payload: null, state: 'pending' })
   store.insert({ id: '01B', direction: 'in', peer: 'luis', payload: null, state: 'done' })
@@ -221,7 +223,7 @@ test('status shows the handle, relay, connection, peers and local message counts
     `Relay: ${RELAY_URL}`,
     'Conexão: conectado (0 mensagem(ns) aguardando no relay)',
     'Pares:',
-    '  luis (GitHub: luis-gh)',
+    `  luis (GitHub: luis-gh) fingerprint ${fingerprintPrinted(luis)}`,
     'Mensagens locais:',
     '  pendentes: 1',
     '  em processamento: 0',

@@ -1,3 +1,4 @@
+import { fingerprint } from '@agentlink/protocol'
 import type { Deps } from '../deps'
 import { describeRelayError } from '../errors'
 import { RelayError } from '../relay-client'
@@ -36,7 +37,10 @@ export async function status(args: string[], deps: Deps): Promise<void> {
   deps.stdout(`Conexão: ${await describeConnection(session)}`)
   const peers = Object.entries(session.config.peers)
   deps.stdout(peers.length === 0 ? 'Pares: nenhum' : 'Pares:')
-  for (const [handle, peer] of peers) deps.stdout(`  ${handle} (GitHub: ${peer.githubLogin})`)
+  for (const [handle, peer] of peers) {
+    const shared = fingerprint(session.self, { handle, signPublic: peer.signPublic, boxPublic: peer.boxPublic })
+    deps.stdout(`  ${handle} (GitHub: ${peer.githubLogin}) fingerprint ${shared}`)
+  }
   deps.stdout('Mensagens locais:')
   for (const [state, label] of Object.entries(STATE_LABELS)) {
     deps.stdout(`  ${label}: ${messages.filter((message) => (message.state === 'submitting' ? 'processing' : message.state) === state).length}`)

@@ -196,5 +196,6 @@ Decisão minha: o padrão de fábrica é `auto` para tudo menos `production`, qu
 - O `watch` relê a configuração a cada mensagem. Remetente desconhecido ou assinatura inválida: a mensagem não é confirmada na primeira tentativa; o CLI relê a configuração e tenta mais uma vez (o `watch` depois de 30 s, o `inbox` na hora) e só então descarta e confirma. Isso cobre a mensagem que chega antes de o pareamento terminar de ser gravado.
 - Os ids das mensagens são ULIDs.
 - O relay vê remetente, destinatário, horário e tamanho; o conteúdo é cifrado de ponta a ponta. Uma caixa perdida é apagada com `DELETE /v1/mailboxes/<apelido>` e o `ADMIN_SECRET`.
+- O fingerprint de pareamento tem 30 dígitos em seis grupos de cinco (os últimos 30 dígitos decimais do SHA-256 das duas identidades, cerca de 100 bits), para que um relay malicioso não encontre chaves que colidam. `pair` pede para comparar todos os grupos; `status` mostra o fingerprint de cada par.
 - `http` só é aceito para o relay em loopback (`localhost`, `127.0.0.1`, `[::1]`); fora disso, `https`.
 - Limitações conhecidas: a revisão vê só título, descrição e diff; um PR com instruções embutidas ainda pode influenciar o veredito ou o texto da revisão (não consegue executar nada nem ler o token); um `[runner] command` próprio roda com as ferramentas que tiver.

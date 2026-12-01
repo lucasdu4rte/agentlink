@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { base64urlDecode } from './encoding'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { base64urlDecode, utf8Encode } from './encoding'
 import { fingerprint, generateDeviceKeys, HANDLE_PATTERN, toPublicIdentity } from './keys'
 
 const a = toPublicIdentity('alice', generateDeviceKeys())
@@ -14,7 +15,25 @@ test('public identity exposes base64url public keys', () => {
 
 test('fingerprint is the same regardless of argument order', () => {
   expect(fingerprint(a, b)).toBe(fingerprint(b, a))
-  expect(fingerprint(a, b)).toMatch(/^\d{4} \d{4} \d{4}$/)
+})
+
+test('fingerprint is 30 digits in six groups of five', () => {
+  expect(fingerprint(a, b)).toMatch(/^\d{5}( \d{5}){5}$/)
+})
+
+test('fingerprint is the last 30 decimal digits of the SHA-256 of both identities, zero padded', () => {
+  const line = (identity: typeof a) => `${identity.handle}|${identity.signPublic}|${identity.boxPublic}`
+  const [first, second] = [line(a), line(b)].sort()
+  const digest = sha256(utf8Encode(`${first}\n${second}`))
+  const value = digest.reduce((total, byte) => (total << 8n) | BigInt(byte), 0n)
+  const digits = (value % 10n ** 30n).toString().padStart(30, '0')
+
+  expect(fingerprint(a, b).replaceAll(' ', '')).toBe(digits)
+})
+
+test('fingerprints of many key pairs spread over the leading digit', () => {
+  const leading = new Set(Array.from({ length: 200 }, () => fingerprint(a, toPublicIdentity('bob', generateDeviceKeys()))[0]))
+  expect(leading.size).toBe(10)
 })
 
 test('fingerprint changes when either key changes', () => {

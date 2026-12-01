@@ -60,7 +60,7 @@ agentlink pair create          # imprime um código de 6 dígitos, válido por 1
 agentlink pair join lucas 123456
 ```
 
-Os dois lados imprimem um fingerprint. Compare-os por outro canal (voz ou chat). Se forem diferentes, rode `agentlink unpair <par>`.
+Os dois lados imprimem um fingerprint de 30 dígitos em seis grupos de cinco, derivado do SHA-256 das duas identidades. Compare todos os grupos por outro canal (voz ou chat); se qualquer grupo for diferente, rode `agentlink unpair <par>`. Os 30 dígitos (cerca de 100 bits) impedem que um relay malicioso encontre chaves com o mesmo fingerprint durante o pareamento. `agentlink status` mostra o fingerprint de cada par.
 
 ## Configuração (`config.toml`)
 
@@ -194,7 +194,7 @@ O binário `dist/agentlink-windows-x64.exe` compila, mas nada abaixo foi executa
 
    Copie `dist/check-secrets.exe`, rode no PowerShell e espere a saída `ok` com código de saída 0. Falha (`fail { ... }`) significa que o `Bun.secrets` não funciona no Credential Manager e o `init` não pode ser usado como está.
 2. **`init` e `status`.** `agentlink init luis --relay <url>` e depois `agentlink status`. Esperado: `Registrado como luis`; `status` mostra `Conexão: conectado`. Em `Painel de Controle > Gerenciador de Credenciais > Credenciais do Windows`, entradas do serviço `agentlink` (`device-keys` e `storage-key`).
-3. **Pareamento e fingerprint** com o Lucas: os dois lados devem exibir o mesmo fingerprint.
+3. **Pareamento e fingerprint** com o Lucas: os dois lados devem exibir o mesmo fingerprint (seis grupos de cinco dígitos), e `agentlink status` deve repetir esse valor ao lado do par.
 4. **Notificação.** Com um pedido para uma branch em modo `manual`, o `watch` deve mostrar um balão "agentlink: revisão aguardando você" na bandeja. Sem balão, a notificação (PowerShell `NotifyIcon`) não funciona nessa máquina.
 5. **`service install`.** `agentlink service install`, depois `schtasks /Query /TN agentlink-watch`. Esperado: tarefa listada, estado `Pronto`/`Em execução`. Faça logoff e login: `agentlink status` deve mostrar o relay conectado sem abrir um terminal; confira que o `watch` está rodando no Gerenciador de Tarefas. `agentlink service uninstall` deve remover a tarefa (`schtasks /Query /TN agentlink-watch` passa a falhar).
 6. **Encerramento do runner (process group).** No Windows o runner é encerrado sem grupo de processos (`child.kill`), então um agente que dispara subprocessos pode deixar netos vivos após o tempo limite. Teste: configure `[runner] command = ["powershell", "-Command", "Start-Process ping -ArgumentList '-t','127.0.0.1'; Start-Sleep 600"]`, envie um pedido, e force o tempo limite (ou Ctrl+C duas vezes no `watch`). Esperado: o `powershell` termina; verifique no Gerenciador de Tarefas se o `PING.EXE` também terminou. Se sobrar, é preciso encerrar a árvore com `taskkill /T /F /PID <pid>`.

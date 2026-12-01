@@ -254,6 +254,9 @@ async function main(): Promise<void> {
   const lucasFingerprint = fingerprintOf(creating.output())
   const luisFingerprint = fingerprintOf(joined.stdout)
   check('both sides print the same fingerprint', lucasFingerprint !== undefined && lucasFingerprint === luisFingerprint, `${lucasFingerprint} vs ${luisFingerprint}`)
+  check('the fingerprint has six groups of five digits', /^\d{5}( \d{5}){5}$/.test(lucasFingerprint ?? ''), String(lucasFingerprint))
+  const luisStatus = await agentlink('luis', ['status'])
+  check('status shows the same fingerprint for the peer', luisStatus.stdout.includes(`lucas (GitHub: lucas-gh) fingerprint ${lucasFingerprint}`), luisStatus.stdout)
 
   const runnerRecords = join(workspace, 'runner-records.jsonl')
   const approvingRunner = [process.execPath, FAKE_RUNNER, 'approve', runnerRecords]

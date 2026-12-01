@@ -17,8 +17,8 @@ export interface PublicIdentity {
 
 export const HANDLE_PATTERN = /^[a-z0-9-]{2,32}$/
 
-const FINGERPRINT_DIGITS = 12
-const FINGERPRINT_GROUP_SIZE = 4
+const FINGERPRINT_DIGITS = 30
+const FINGERPRINT_GROUP_SIZE = 5
 
 export function generateDeviceKeys(): DeviceKeys {
   const signing = ed25519.keygen()
@@ -47,6 +47,6 @@ export function fingerprint(a: PublicIdentity, b: PublicIdentity): string {
   const [first, second] = identityLine(a) <= identityLine(b) ? [a, b] : [b, a]
   const digest = sha256(utf8Encode(`${identityLine(first)}\n${identityLine(second)}`))
   const number = digest.reduce((total, byte) => (total << 8n) | BigInt(byte), 0n)
-  const digits = number.toString().slice(0, FINGERPRINT_DIGITS)
+  const digits = (number % 10n ** BigInt(FINGERPRINT_DIGITS)).toString().padStart(FINGERPRINT_DIGITS, '0')
   return digits.match(new RegExp(`.{${FINGERPRINT_GROUP_SIZE}}`, 'g'))!.join(' ')
 }
