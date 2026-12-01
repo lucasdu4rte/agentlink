@@ -1,6 +1,10 @@
 import { join } from 'node:path'
+import { ack } from './commands/ack'
+import { history } from './commands/history'
+import { inbox } from './commands/inbox'
 import { init } from './commands/init'
 import { pair } from './commands/pair'
+import { send } from './commands/send'
 import { status } from './commands/status'
 import { unpair } from './commands/unpair'
 import { loadConfig, saveConfig } from './config'
@@ -20,11 +24,17 @@ Comandos:
   pair create                    gera um código para parear com outra pessoa
   pair join <apelido> <código>   pareia usando o código da outra pessoa
   unpair <par>                   desfaz o pareamento
-  status                         mostra o estado local e a conexão com o relay`
+  status                         mostra o estado local e a conexão com o relay
+  send <par> review-request --pr <url>...
+                                 pede revisão de um ou mais PRs
+  inbox [--json]                 recebe mensagens do relay e lista as pendentes
+  history [--peer <par>] [--since <data|7d|12h>] [--json]
+                                 mostra mensagens enviadas e recebidas
+  ack <id>                       marca uma mensagem local como concluída`
 
 type Command = (args: string[], deps: Deps) => Promise<void>
 
-const COMMANDS: Record<string, Command> = { init, pair, unpair, status }
+const COMMANDS: Record<string, Command> = { init, pair, unpair, status, send, inbox, history, ack }
 
 function lazyGitHub(create: () => GitHub): GitHub {
   let instance: GitHub | null = null
@@ -45,6 +55,7 @@ function createDeps(env: NodeJS.ProcessEnv): { deps: Deps; dispose(): void } {
     env,
     config: { load: () => loadConfig(configDir), save: (config) => saveConfig(configDir, config) },
     secrets,
+    notifier: { notify: async () => {} },
     github: lazyGitHub(() => createGitHub({ ghUser: loadConfig(configDir).github.ghUser, env })),
     keys: keyAccessFor(secrets),
     store: async () => {

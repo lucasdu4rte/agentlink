@@ -30,9 +30,15 @@ export interface Prompt {
   secret: boolean
 }
 
+export interface Notification {
+  title: string
+  body: string
+}
+
 export interface Device {
   deps: Deps
   github: FakeGitHub
+  notifications: Notification[]
   stdout: string[]
   stderr: string[]
   prompts: Prompt[]
@@ -57,6 +63,7 @@ export function createDevice(fake: FakeRelay, options: DeviceOptions = {}): Devi
   const prompts: Prompt[] = []
   const answers = [...(options.answers ?? [])]
   const github = createFakeGitHub()
+  const notifications: Notification[] = []
   let store: MessageStore | null = null
 
   const deps: Deps = {
@@ -65,6 +72,11 @@ export function createDevice(fake: FakeRelay, options: DeviceOptions = {}): Devi
     config: { load: () => loadConfig(configDir), save: (config) => saveConfig(configDir, config) },
     secrets,
     github,
+    notifier: {
+      notify: async (title, body) => {
+        notifications.push({ title, body })
+      },
+    },
     keys: keyAccessFor(secrets),
     store: async () => {
       store ??= new MessageStore(join(configDir, 'messages.db'), await loadOrCreateStorageKey(secrets), fake.now)
@@ -87,6 +99,7 @@ export function createDevice(fake: FakeRelay, options: DeviceOptions = {}): Devi
   return {
     deps,
     github,
+    notifications,
     stdout,
     stderr,
     prompts,
@@ -99,4 +112,39 @@ export function createDevice(fake: FakeRelay, options: DeviceOptions = {}): Devi
       rmSync(configDir, { recursive: true, force: true })
     },
   }
+}
+
+export interface PairedDevices {
+  reviewer: Device
+  author: Device
+  cleanup(): void
+}
+
+async function printedPairingCode(creator: Device): Promise<string> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const line = creator.stdout.find((text) => text.startsWith('Código de pareamento: '))
+    if (line) return line.slice('Código de pareamento: '.length)
+    await Bun.sleep(1)
+  }
+  throw new Error('pair create never printed a code')
+}
+
+export async function createPairedDevices(fake: FakeRelay): Promise<PairedDevices> {
+  const reviewer = createDevice(fake, { answers: ['luis-gh'] })
+  const author = createDevice(fake, { answers: ['lucas-gh'] })
+  const cleanup = () => {
+    reviewer.cleanup()
+    author.cleanup()
+  }
+  await reviewer.run('init', 'lucas', '--relay', RELAY_URL)
+  await author.run('init', 'luis', '--relay', RELAY_URL)
+  const creating = reviewer.run('pair', 'create')
+  await author.run('pair', 'join', 'lucas', await printedPairingCode(reviewer))
+  await creating
+  for (const device of [reviewer, author]) {
+    device.saveConfig({ ...device.config(), github: { allowedOrgs: ['labflix'], requireChecks: false } })
+  }
+  reviewer.stdout.length = 0
+  author.stdout.length = 0
+  return { reviewer, author, cleanup }
 }

@@ -2,6 +2,7 @@ import type { DeviceKeys } from '@agentlink/protocol'
 import type { Config } from './config'
 import type { GitHub } from './github'
 import { loadDeviceKeys, saveDeviceKeys, type SecretStore } from './secrets'
+import type { Notifier } from './notify'
 import type { MessageStore } from './store'
 import type { RelayClient } from './relay-client'
 
@@ -25,6 +26,7 @@ export interface Deps {
   config: ConfigAccess
   secrets: SecretStore
   github: GitHub
+  notifier: Notifier
   keys: KeyAccess
   store(): Promise<MessageStore>
   relay(relayUrl: string, handle: string, keys: DeviceKeys): RelayClient
