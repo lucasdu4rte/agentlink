@@ -1,11 +1,15 @@
 import { expect, test } from 'bun:test'
-import { parsePayload, SUMMARY_MAX_LENGTH } from './payload'
+import { parsePayload, SUMMARY_MAX_LENGTH, type Payload } from './payload'
 
 const prUrl = 'https://github.com/labflix/api/pull/42'
 
+function expectAccepted(value: unknown) {
+  expect(parsePayload(value)).toEqual({ ok: true, payload: value as Payload })
+}
+
 test('accepts a review-request', () => {
   const value = { v: 1, type: 'review-request', body: { prUrl } }
-  expect(parsePayload(value)).toEqual({ ok: true, payload: value })
+  expectAccepted(value)
 })
 
 test('accepts a review-result with a summary at the limit', () => {
@@ -14,7 +18,7 @@ test('accepts a review-result with a summary at the limit', () => {
     type: 'review-result',
     body: { prUrl, status: 'commented', summary: 'x'.repeat(SUMMARY_MAX_LENGTH) },
   }
-  expect(parsePayload(value)).toEqual({ ok: true, payload: value })
+  expectAccepted(value)
 })
 
 test('rejects a summary over 500 chars', () => {
@@ -57,5 +61,5 @@ test('rejects a prUrl that parsePrUrl rejects, an unknown status and extra body 
 
 test('returns prUrl exactly as received', () => {
   const value = { v: 1, type: 'review-request', body: { prUrl: `${prUrl}/files` } }
-  expect(parsePayload(value)).toEqual({ ok: true, payload: value })
+  expectAccepted(value)
 })
