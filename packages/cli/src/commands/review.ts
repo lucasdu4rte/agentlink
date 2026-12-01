@@ -1,0 +1,67 @@
+import { readFileSync } from 'node:fs'
+import type { Deps } from '../deps'
+import { CliError, UsageError } from '../errors'
+import { openMessaging } from '../inbound'
+import { describeRefusal, incomingRequest, submitReview } from '../review-submit'
+import { parseCommand, requirePositionals } from './args'
+
+const USAGE = `Uso: agentlink review submit <id> (--approve | --comment) --body-file <arquivo>
+     agentlink review show <id> [--json]`
+const SUBMIT_USAGE = 'Uso: agentlink review submit <id> (--approve | --comment) --body-file <arquivo>'
+const SHOW_USAGE = 'Uso: agentlink review show <id> [--json]'
+
+function readBody(path: string): string {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch {
+    throw new UsageError(`Não foi possível ler o arquivo do corpo: ${path}\n${SUBMIT_USAGE}`)
+  }
+}
+
+async function submit(args: string[], deps: Deps): Promise<void> {
+  const { positionals, values } = parseCommand(
+    args,
+    { approve: { type: 'boolean' }, comment: { type: 'boolean' }, 'body-file': { type: 'string' } },
+    SUBMIT_USAGE,
+  )
+  const [id] = requirePositionals(positionals, 1, SUBMIT_USAGE) as [string]
+  if ([values.approve, values.comment].filter(Boolean).length !== 1) {
+    throw new UsageError(`Informe exatamente um entre --approve e --comment.\n${SUBMIT_USAGE}`)
+  }
+  const bodyFile = values['body-file']
+  if (bodyFile === undefined) throw new UsageError(`Informe --body-file.\n${SUBMIT_USAGE}`)
+  const body = readBody(bodyFile)
+
+  const messaging = await openMessaging(deps)
+  const outcome = await submitReview(messaging, { id, event: values.approve ? 'APPROVE' : 'COMMENT', body })
+  if (outcome.kind === 'stale') {
+    throw new CliError('Há commits novos no PR desde que a revisão começou. A revisão voltou para a fila e nada foi publicado.', 3)
+  }
+  if (outcome.kind === 'refused') throw new CliError(`Revisão recusada: ${describeRefusal(outcome.reason)}.`)
+  const prUrl = incomingRequest(messaging.store.get(id))?.payload.body.prUrl ?? id
+  deps.stdout(`Revisão ${outcome.status === 'approved' ? 'aprovada' : 'comentada'} publicada em ${prUrl}.`)
+}
+
+async function show(args: string[], deps: Deps): Promise<void> {
+  const { positionals, values } = parseCommand(args, { json: { type: 'boolean' } }, SHOW_USAGE)
+  const [id] = requirePositionals(positionals, 1, SHOW_USAGE) as [string]
+  const request = incomingRequest((await deps.store()).get(id))
+  if (request === null) throw new CliError(`Pedido de revisão ${id} não encontrado.`)
+
+  const view = { id, peer: request.peer, prUrl: request.payload.body.prUrl, headSha: request.headSha, state: request.state }
+  if (values.json) {
+    deps.stdout(JSON.stringify(view, null, 2))
+    return
+  }
+  deps.stdout(`PR: ${view.prUrl}`)
+  deps.stdout(`Commit: ${view.headSha ?? '-'}`)
+  deps.stdout(`Par: ${view.peer}`)
+  deps.stdout(`Estado: ${view.state}`)
+}
+
+export async function review(args: string[], deps: Deps): Promise<void> {
+  const [subcommand, ...rest] = args
+  if (subcommand === 'submit') return submit(rest, deps)
+  if (subcommand === 'show') return show(rest, deps)
+  throw new UsageError(USAGE)
+}

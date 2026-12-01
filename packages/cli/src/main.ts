@@ -1,9 +1,12 @@
 import { join } from 'node:path'
 import { ack } from './commands/ack'
+import { decline } from './commands/decline'
 import { history } from './commands/history'
 import { inbox } from './commands/inbox'
 import { init } from './commands/init'
 import { pair } from './commands/pair'
+import { review } from './commands/review'
+import { run as runReview } from './commands/run'
 import { send } from './commands/send'
 import { status } from './commands/status'
 import { unpair } from './commands/unpair'
@@ -30,11 +33,16 @@ Comandos:
   inbox [--json]                 recebe mensagens do relay e lista as pendentes
   history [--peer <par>] [--since <data|7d|12h>] [--json]
                                  mostra mensagens enviadas e recebidas
-  ack <id>                       marca uma mensagem local como concluída`
+  ack <id>                       marca uma mensagem local como concluída
+  review show <id> [--json]      mostra o que revisar em um pedido em andamento
+  review submit <id> (--approve | --comment) --body-file <arquivo>
+                                 publica a revisão no GitHub, após rechecar a política
+  run <id>                       libera um pedido que aguarda liberação manual
+  decline <id>                   recusa um pedido e avisa o autor`
 
 type Command = (args: string[], deps: Deps) => Promise<void>
 
-const COMMANDS: Record<string, Command> = { init, pair, unpair, status, send, inbox, history, ack }
+const COMMANDS: Record<string, Command> = { init, pair, unpair, status, send, inbox, history, ack, review, run: runReview, decline }
 
 function lazyGitHub(create: () => GitHub): GitHub {
   let instance: GitHub | null = null
