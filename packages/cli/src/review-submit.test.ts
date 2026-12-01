@@ -6,6 +6,7 @@ import { createFakeRelay, type FakeRelay } from '../test/fake-relay'
 import { createPairedDevices, RELAY_URL, type Device, type PairedDevices } from '../test/harness'
 import { CliError } from './errors'
 import { GitHubError, type PullRequestInfo } from './github'
+import { LOCK_HELD_MESSAGE } from './commands/run'
 import { openMessaging, type Messaging } from './inbound'
 import { RelayClient } from './relay-client'
 import { AGENT_REVIEW_PREFIX, StartRefusedError, startReview, submitReview } from './review-submit'
@@ -373,7 +374,7 @@ test('decline of a finished or unknown request exits 1 and sends nothing', async
   ;(await lucas.deps.store()).update(id, { state: 'done' })
 
   expect(await lucas.run('decline', id)).toBe(1)
-  expect(await lucas.run('decline', 'missing')).toBe(1)
+  expect(await lucas.run('decline', '01JTEST0000000000000000099')).toBe(1)
 
   expect(relay.queued('luis')).toEqual([])
 })
@@ -386,7 +387,8 @@ test('run marks a held request as released', async () => {
   expect(await lucas.run('run', id)).toBe(0)
 
   expect((await lucas.deps.store()).get(id)).toMatchObject({ state: 'pending', released: true })
-  expect(lucas.stdout.join('\n')).toContain('watch')
+  expect(lucas.stdout.join('\n')).toContain(LOCK_HELD_MESSAGE)
+  expect(lucas.stdout.join('\n')).not.toContain('watch')
 })
 
 test('run on a request that is not held exits 1', async () => {
@@ -518,7 +520,7 @@ test('review show prints readable lines and exits 1 for an unknown id', async ()
 
   expect(await lucas.run('review', 'show', id)).toBe(0)
   expect(lucas.stdout.join('\n')).toContain(PR_URL)
-  expect(await lucas.run('review', 'show', 'missing')).toBe(1)
+  expect(await lucas.run('review', 'show', '01JTEST0000000000000000099')).toBe(1)
 })
 
 function claimedWhileFetching(messaging: Messaging, id: string, pr: PullRequestInfo): void {
@@ -568,4 +570,44 @@ test('a stale requeue of an automatic request keeps it silent', async () => {
   expect(await submitReview(messaging, approve(id))).toEqual({ kind: 'stale' })
 
   expect(lucas.notifications).toEqual([])
+})
+
+test('a policy rejection whose reply cannot be delivered still records why the request failed', async () => {
+  const { id, messaging } = await processingRequest()
+  lucas.github.addPr(pullRequest({ state: 'CLOSED' }))
+  lucas.deps.relay = (relayUrl, handle, keys) =>
+    new RelayClient({
+      relayUrl,
+      handle,
+      keys,
+      fetch: (async () => {
+        throw new Error('offline')
+      }) as unknown as typeof fetch,
+    })
+
+  expect(await submitReview(await openMessaging(lucas.deps), approve(id))).toEqual({ kind: 'refused', reason: 'pr-not-open' })
+
+  expect(messaging.store.get(id)).toMatchObject({ state: 'failed', error: 'o PR não está aberto (reply not delivered)' })
+  expect(lucas.github.reviews).toEqual([])
+})
+
+test.each([
+  ['ack', ['ack']],
+  ['decline', ['decline']],
+  ['run', ['run']],
+  ['review show', ['review', 'show']],
+  ['review submit', ['review', 'submit']],
+])('%s rejects an id that is not a ULID with exit 2 and never echoes it', async (_name, command) => {
+  const hostile = ['xyzzy\nbreak', '$&', 'short', '01JTEST000000000000000000\u001b[31m']
+  for (const id of hostile) {
+    const extra = command[0] === 'review' && command[1] === 'submit' ? ['--approve', '--body', 'ok'] : []
+    expect(await lucas.run(...command, id, ...extra)).toBe(2)
+  }
+  expect(await lucas.run(...command, '--', '--dangerous')).toBe(2)
+
+  const printed = lucas.stderr.join('\n')
+  expect(printed).not.toContain('xyzzy')
+  expect(printed).not.toContain('\u001b')
+  expect(printed).not.toContain('--dangerous')
+  expect(relay.queued('luis')).toEqual([])
 })

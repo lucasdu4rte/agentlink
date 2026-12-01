@@ -37,6 +37,20 @@ const LOCAL_REFUSAL_TEXTS = {
 
 const isLocalRefusal = (reason: RefusalReason): reason is keyof typeof LOCAL_REFUSAL_TEXTS => Object.hasOwn(LOCAL_REFUSAL_TEXTS, reason)
 
+type LocalStartRefusal = Exclude<StartRefusal, RejectReason>
+
+const START_REFUSAL_TEXTS: Record<LocalStartRefusal, string> = {
+  'unknown-request': 'pedido não encontrado',
+  'not-pending': 'o pedido não está pendente',
+  'not-released': 'aguardando liberação',
+}
+
+const isLocalStartRefusal = (reason: StartRefusal): reason is LocalStartRefusal => Object.hasOwn(START_REFUSAL_TEXTS, reason)
+
+export function describeStartRefusal(reason: StartRefusal): string {
+  return isLocalStartRefusal(reason) ? START_REFUSAL_TEXTS[reason] : describeReason(reason)
+}
+
 export function describeRefusal(reason: RefusalReason): string {
   return isLocalRefusal(reason) ? LOCAL_REFUSAL_TEXTS[reason] : describeReason(reason)
 }
@@ -67,6 +81,15 @@ export async function rejectReview(messaging: Messaging, id: string, reason: Rej
   await failReview(messaging, id, text, text)
 }
 
+async function rejectClaimed(messaging: Messaging, id: string, reason: RejectReason): Promise<void> {
+  try {
+    await rejectReview(messaging, id, reason)
+  } catch (error) {
+    messaging.store.update(id, { error: `${describeReason(reason)} (${REPLY_NOT_DELIVERED})` })
+    messaging.deps.stderr(`Não foi possível avisar o autor sobre o pedido ${id}: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 export function isMissingRelease(decision: PolicyDecision, request: StoredMessage): boolean {
   return decision.decision === 'manual' && !request.released
 }
@@ -79,9 +102,9 @@ function requeue(messaging: Messaging, id: string, changes: { released?: false }
   return true
 }
 
-async function requeueAwaitingRelease(messaging: Messaging, request: IncomingRequest, changes: { released?: false } = {}): Promise<boolean> {
+function requeueAwaitingRelease(messaging: Messaging, request: IncomingRequest, changes: { released?: false } = {}): boolean {
   if (!requeue(messaging, request.id, changes)) return false
-  await notifyAwaitingRelease(messaging.deps, request.peer, request.payload.body.prUrl)
+  notifyAwaitingRelease(messaging.deps, request.peer, request.payload.body.prUrl)
   return true
 }
 
@@ -145,15 +168,15 @@ export async function submitReview(
   const decision = evaluateRequest({ config: session.config, peer: request.peer, pr })
   if (decision.decision === 'reject') {
     if (!store.transition(input.id, 'processing', 'failed')) return { kind: 'refused', reason: 'not-processing' }
-    await rejectReview(messaging, input.id, decision.reason)
+    await rejectClaimed(messaging, input.id, decision.reason)
     return { kind: 'refused', reason: decision.reason }
   }
   if (isMissingRelease(decision, request)) {
-    if (!(await requeueAwaitingRelease(messaging, request))) return { kind: 'refused', reason: 'not-processing' }
+    if (!requeueAwaitingRelease(messaging, request)) return { kind: 'refused', reason: 'not-processing' }
     return { kind: 'refused', reason: 'not-released' }
   }
   if (pr.headRefOid !== request.headSha) {
-    const requeued = decision.decision === 'manual' ? await requeueAwaitingRelease(messaging, request, { released: false }) : requeue(messaging, input.id)
+    const requeued = decision.decision === 'manual' ? requeueAwaitingRelease(messaging, request, { released: false }) : requeue(messaging, input.id)
     return requeued ? { kind: 'stale' } : { kind: 'refused', reason: 'not-processing' }
   }
   if (!store.transition(input.id, 'processing', 'submitting')) return { kind: 'refused', reason: 'not-processing' }

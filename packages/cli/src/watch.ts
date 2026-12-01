@@ -47,12 +47,10 @@ function describeOutcome(messaging: Messaging, outcome: InboundOutcome): string 
   }
 }
 
-function scanPending(messaging: Messaging, queue: ReviewQueue, scope: 'all' | 'released'): void {
+function scanPending(messaging: Messaging, queue: ReviewQueue): void {
   const oldestFirst = messaging.store.list({ direction: 'in', state: 'pending' }).reverse()
   for (const message of oldestFirst) {
-    if (incomingRequest(message) === null) continue
-    if (scope === 'released' && !message.released) continue
-    queue.enqueue(message.id)
+    if (incomingRequest(message) !== null) queue.enqueue(message.id)
   }
 }
 
@@ -65,26 +63,26 @@ async function replyInterrupted(messaging: Messaging, id: string): Promise<void>
 }
 
 export async function watch(deps: Deps, signal: AbortSignal, options: WatchOptions = {}): Promise<number> {
+  const messaging = await openMessaging(deps)
   const lock = acquireLock(deps.configDir)
   if (lock === null) {
     deps.stderr(ALREADY_RUNNING_MESSAGE)
     return 1
   }
   try {
-    return await runWatch(deps, signal, options)
+    return await runWatch(messaging, signal, options)
   } finally {
     lock.release()
   }
 }
 
-async function runWatch(deps: Deps, signal: AbortSignal, options: WatchOptions): Promise<number> {
+async function runWatch(messaging: Messaging, signal: AbortSignal, options: WatchOptions): Promise<number> {
+  const { deps, store, session } = messaging
   const timers = options.timers ?? systemTimers
-  const messaging = await openMessaging(deps)
-  const { store, session } = messaging
   const queue = new ReviewQueue(deps)
 
   for (const id of store.recoverInterrupted().failed) await replyInterrupted(messaging, id)
-  scanPending(messaging, queue, 'all')
+  scanPending(messaging, queue)
 
   let exitCode = 0
   let stop: () => void = () => {}
@@ -133,7 +131,7 @@ async function runWatch(deps: Deps, signal: AbortSignal, options: WatchOptions):
   let rescanTimer: unknown = null
   const scheduleRescan = () => {
     rescanTimer = timers.setTimeout(() => {
-      scanPending(messaging, queue, 'released')
+      scanPending(messaging, queue)
       scheduleRescan()
     }, options.rescanIntervalMs ?? RESCAN_INTERVAL_MS)
   }
@@ -144,6 +142,7 @@ async function runWatch(deps: Deps, signal: AbortSignal, options: WatchOptions):
   await stopped
 
   signal.removeEventListener('abort', stop)
+  queue.stop()
   connection.close()
   timers.clearTimeout(rescanTimer)
   if (retryTimer !== null) timers.clearTimeout(retryTimer)

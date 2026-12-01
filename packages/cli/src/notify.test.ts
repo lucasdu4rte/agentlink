@@ -36,7 +36,7 @@ test('macOS passes title and body as separate argv entries after a fixed script'
         HOSTILE_TITLE,
         HOSTILE_BODY,
       ],
-      options: undefined,
+      options: { timeoutMs: 10_000 },
     },
   ])
 })
@@ -53,7 +53,7 @@ test('Windows runs a fixed PowerShell script and hands title and body over throu
   expect(call?.args.join(' ')).not.toContain('rm -rf')
   expect(call?.args.join(' ')).not.toContain('Remove-Item')
   expect(call?.args[3]).toContain('$args[0]')
-  expect(call?.options?.env).toEqual({ AGENTLINK_NOTIFY_TITLE: HOSTILE_TITLE, AGENTLINK_NOTIFY_BODY: HOSTILE_BODY })
+  expect(call?.options).toEqual({ env: { AGENTLINK_NOTIFY_TITLE: HOSTILE_TITLE, AGENTLINK_NOTIFY_BODY: HOSTILE_BODY }, timeoutMs: 10_000 })
 })
 
 test('other platforms do nothing', async () => {

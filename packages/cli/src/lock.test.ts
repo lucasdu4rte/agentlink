@@ -13,7 +13,7 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 async function deadPid(): Promise<number> {
-  const child = Bun.spawn(['true'])
+  const child = Bun.spawn([process.execPath, '-e', ''])
   await child.exited
   return child.pid
 }

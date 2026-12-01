@@ -6,6 +6,8 @@ export interface Notifier {
 
 const MACOS_SCRIPT = ['on run argv', 'display notification (item 2 of argv) with title (item 1 of argv)', 'end run']
 
+export const NOTIFY_TIMEOUT_MS = 10_000
+
 const TITLE_VARIABLE = 'AGENTLINK_NOTIFY_TITLE'
 const BODY_VARIABLE = 'AGENTLINK_NOTIFY_BODY'
 
@@ -24,9 +26,9 @@ const WINDOWS_SCRIPT = [
 type Dispatch = (exec: Exec, title: string, body: string) => Promise<unknown>
 
 const DISPATCHERS: Partial<Record<NodeJS.Platform, Dispatch>> = {
-  darwin: (exec, title, body) => exec('osascript', [...MACOS_SCRIPT.flatMap((line) => ['-e', line]), title, body]),
+  darwin: (exec, title, body) => exec('osascript', [...MACOS_SCRIPT.flatMap((line) => ['-e', line]), title, body], { timeoutMs: NOTIFY_TIMEOUT_MS }),
   win32: (exec, title, body) =>
-    exec('powershell', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_SCRIPT], { env: { [TITLE_VARIABLE]: title, [BODY_VARIABLE]: body } }),
+    exec('powershell', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_SCRIPT], { env: { [TITLE_VARIABLE]: title, [BODY_VARIABLE]: body }, timeoutMs: NOTIFY_TIMEOUT_MS }),
 }
 
 export function createNotifier(platform: NodeJS.Platform = process.platform, exec: Exec = defaultExec): Notifier {

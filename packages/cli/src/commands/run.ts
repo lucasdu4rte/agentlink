@@ -5,13 +5,15 @@ import { acquireLock } from '../lock'
 import { describeReason, evaluateRequest } from '../policy'
 import { fetchPullRequest, incomingRequest, rejectReview } from '../review-submit'
 import { ReviewQueue } from '../runner'
-import { parseCommand, requirePositionals } from './args'
+import { parseCommand, requireMessageIdArgument } from './args'
 
 const USAGE = 'Uso: agentlink run <id>'
 
-export async function run(args: string[], deps: Deps): Promise<void> {
+export const LOCK_HELD_MESSAGE = 'Outro processo do agentlink está processando revisões; este pedido será iniciado por ele.'
+
+export async function run(args: string[], deps: Deps): Promise<number> {
   const { positionals } = parseCommand(args, {}, USAGE)
-  const [id] = requirePositionals(positionals, 1, USAGE) as [string]
+  const id = requireMessageIdArgument(positionals, USAGE)
   const messaging = await openMessaging(deps)
   const { store, session } = messaging
   const request = incomingRequest(store.get(id))
@@ -29,8 +31,9 @@ export async function run(args: string[], deps: Deps): Promise<void> {
   store.update(id, { released: true })
   const lock = acquireLock(deps.configDir)
   if (lock === null) {
-    deps.stdout(`Pedido ${id} liberado. O watch vai iniciar a revisão.`)
-    return
+    deps.stdout(`Pedido ${id} liberado.`)
+    deps.stdout(LOCK_HELD_MESSAGE)
+    return 0
   }
   try {
     deps.stdout(`Pedido ${id} liberado. Executando a revisão agora.`)
@@ -40,4 +43,5 @@ export async function run(args: string[], deps: Deps): Promise<void> {
   } finally {
     lock.release()
   }
+  return incomingRequest(store.get(id))?.state === 'done' ? 0 : 1
 }

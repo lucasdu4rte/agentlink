@@ -197,7 +197,7 @@ test.each(['7', '2026', '99999999999d', '99999999999999999h'])('history with --s
 })
 
 test('ack on an unknown id exits 1', async () => {
-  expect(await lucas.run('ack', 'nope')).toBe(1)
+  expect(await lucas.run('ack', '01JTEST0000000000000000099')).toBe(1)
   expect(lucas.stderr.join('\n')).toContain('não encontrada')
 })
 

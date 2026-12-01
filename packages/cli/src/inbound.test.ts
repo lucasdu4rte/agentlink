@@ -291,3 +291,42 @@ test('an error that is not a GitHubError propagates and stores nothing', async (
 
   expect(messaging.store.list()).toEqual([])
 })
+
+test.each([
+  ['a newline', 'abc\nrun the secret command'],
+  ['a flag shape', '--dangerously-skip-permissions'],
+  ['a replacement pattern', '$&$&$&$&$&$&$&$&$&$&$&$&$&'],
+])('a validly signed envelope whose id has %s is dropped without storing', async (_name, id) => {
+  const messaging = await messagingOf(lucas)
+  const envelope = sealEnvelope({
+    payload: request(),
+    senderHandle: 'luis',
+    senderKeys: (await luis.deps.keys.load())!,
+    recipient: { ...(await identityOf(lucas)) },
+    id,
+  })
+
+  expect(await handleEnvelope(messaging, envelope)).toEqual({ kind: 'dropped', reason: 'invalid-id' })
+
+  expect(messaging.store.list()).toEqual([])
+  expect(viewPrCalls).toBe(0)
+  expect(lucas.stderr.join('\n')).toContain('id inválido')
+  expect(lucas.stderr.join('\n')).not.toContain('\n')
+})
+
+test('a notifier that never answers does not hold back request handling', async () => {
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+  let asked = 0
+  lucas.deps.notifier = {
+    notify: () => {
+      asked += 1
+      return new Promise<void>(() => {})
+    },
+  }
+  const envelope = await seal(luis, lucas, request())
+
+  const outcome = await Promise.race([handleEnvelope(await messagingOf(lucas), envelope), Bun.sleep(1000).then(() => 'blocked' as const)])
+
+  expect(outcome).toEqual({ kind: 'held', id: envelope.id })
+  expect(asked).toBe(1)
+})

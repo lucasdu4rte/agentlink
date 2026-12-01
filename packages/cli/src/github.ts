@@ -35,6 +35,7 @@ export interface ExecOptions {
   env?: Record<string, string>
   unsetEnv?: string[]
   input?: string
+  timeoutMs?: number
 }
 
 export interface ExecResult {
@@ -67,6 +68,7 @@ export const defaultExec: Exec = async (command, args, options = {}) => {
     stdin: options.input === undefined ? 'ignore' : new TextEncoder().encode(options.input),
     stdout: 'pipe',
     stderr: 'pipe',
+    timeout: options.timeoutMs,
   })
   const [stdout, stderr, code] = await Promise.all([
     new Response(child.stdout).text(),

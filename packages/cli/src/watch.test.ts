@@ -4,11 +4,12 @@ import { join } from 'node:path'
 import { openEnvelope, toPublicIdentity, type Payload } from '@agentlink/protocol'
 import { FakeTimers } from '../test/fake-timers'
 import { createFakeRelay, type FakeRelay } from '../test/fake-relay'
-import { createPairedDevices, type Device, type PairedDevices } from '../test/harness'
+import { createDevice, createPairedDevices, type Device, type PairedDevices } from '../test/harness'
+import { LOCK_HELD_MESSAGE } from './commands/run'
 import { acquireLock } from './lock'
 import type { PullRequestInfo } from './github'
 import { openMessaging, sendPayload } from './inbound'
-import { startReview } from './review-submit'
+import { startReview, submitReview } from './review-submit'
 import type { RunnerProcess } from './runner'
 import { ALREADY_RUNNING_MESSAGE, REPLACED_MESSAGE, watch } from './watch'
 
@@ -77,12 +78,12 @@ async function openedReplies(): Promise<Payload[]> {
   })
 }
 
-function gatedRunner(): { release(): void; started(): number } {
+function gatedRunner(exitCode = 0): { release(): void; started(): number } {
   let started = 0
   const gates: (() => void)[] = []
   lucas.deps.spawnRunner = () => {
     started += 1
-    const exited = new Promise<number>((resolve) => gates.push(() => resolve(0)))
+    const exited = new Promise<number>((resolve) => gates.push(() => resolve(exitCode)))
     return { exited, kill: () => {} } satisfies RunnerProcess
   }
   return { release: () => gates.splice(0).forEach((open) => open()), started: () => started }
@@ -152,7 +153,7 @@ test('a held request is not enqueued until released', async () => {
   expect(lucas.stdout.some((line) => line.includes(`agentlink run ${held!.id}`))).toBe(true)
 
   expect(await lucas.run('run', held!.id)).toBe(0)
-  expect(lucas.stdout).toContain(`Pedido ${held!.id} liberado. O watch vai iniciar a revisão.`)
+  expect(lucas.stdout).toContain(LOCK_HELD_MESSAGE)
   expect(lucas.spawned).toEqual([])
   await timers.advance(15_000)
   await until(() => lucas.spawned.length === 1, 'the released request to run')
@@ -278,7 +279,7 @@ test('the run command executes the review in the foreground when no watch holds 
   lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
   const id = await receiveUnprocessed()
 
-  expect(await lucas.run('run', id)).toBe(0)
+  expect(await lucas.run('run', id)).toBe(1)
 
   expect(lucas.stdout).toContain(`Pedido ${id} liberado. Executando a revisão agora.`)
   expect(lucas.spawned).toHaveLength(1)
@@ -296,4 +297,113 @@ test('the watch command refuses to start twice', async () => {
 
 test('the watch command rejects extra arguments', async () => {
   expect(await lucas.run('watch', 'now')).toBe(2)
+})
+
+test('aborting with queued requests waits only for the running one and starts no other', async () => {
+  lucas.github.addPr(pullRequest({ number: 43 }))
+  const runner = gatedRunner()
+  const done = startWatch()
+  await until(() => relay.openSocketCount('lucas') === 1, 'the connection')
+  await luis.run('send', 'lucas', 'review-request', '--pr', PR_URL)
+  await luis.run('send', 'lucas', 'review-request', '--pr', 'https://github.com/labflix/api/pull/43')
+  await until(() => runner.started() === 1, 'the first review to start')
+  await until(() => relay.queued('lucas').length === 0, 'both requests to be stored')
+
+  controller.abort()
+  await Bun.sleep(20)
+  runner.release()
+  await done
+  await Bun.sleep(20)
+
+  expect(runner.started()).toBe(1)
+  const pending = (await store()).list({ direction: 'in', state: 'pending' })
+  expect(pending).toHaveLength(1)
+})
+
+test('Ctrl+C while a review runs does not fail it; the next watch runs it again', async () => {
+  const runner = gatedRunner(130)
+  const done = startWatch()
+  await until(() => relay.openSocketCount('lucas') === 1, 'the connection')
+  await luis.run('send', 'lucas', 'review-request', '--pr', PR_URL)
+  await until(() => runner.started() === 1, 'the review to start')
+  const [request] = (await store()).list({ direction: 'in' })
+
+  controller.abort()
+  runner.release()
+  await done
+
+  expect((await store()).get(request!.id)).toMatchObject({ state: 'processing', error: null })
+  expect(relay.queued('luis')).toEqual([])
+  expect(lucas.stdout.join('\n')).not.toContain('Revisão falhou')
+
+  controller = new AbortController()
+  const spawnedBefore = lucas.spawned.length
+  lucas.deps.spawnRunner = (command, options) => {
+    lucas.spawned.push({ command, options })
+    return { exited: Bun.sleep(30).then(() => 0), kill: () => {} }
+  }
+  startWatch()
+  await until(() => lucas.spawned.length === spawnedBefore + 1, 'the interrupted review to run again')
+  expect(lucas.spawned.at(-1)?.options.env.AGENTLINK_AGENT_REQUEST).toBe(request!.id)
+})
+
+test('watch before init tells the user to run agentlink init', async () => {
+  const fresh = createDevice(relay)
+  try {
+    expect(await fresh.run('watch')).toBe(1)
+
+    expect(fresh.stderr.join('\n')).toContain('agentlink init')
+  } finally {
+    fresh.cleanup()
+  }
+})
+
+test('the periodic scan starts a pending automatic request that was not enqueued', async () => {
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+  startWatch()
+  await until(() => relay.openSocketCount('lucas') === 1, 'the connection')
+  await luis.run('send', 'lucas', 'review-request', '--pr', PR_URL)
+  await until(() => lucas.notifications.length === 1, 'the request to be held')
+
+  lucas.github.addPr(pullRequest({ baseRefName: 'dev' }))
+  await timers.advance(15_000)
+  await until(() => lucas.spawned.length === 1, 'the automatic request to run')
+})
+
+test('scans stay silent about requests that are merely held', async () => {
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+  const id = await receiveUnprocessed()
+  lucas.stdout.length = 0
+  startWatch()
+  await until(() => relay.openSocketCount('lucas') === 1, 'the connection')
+
+  await timers.advance(15_000)
+  await timers.advance(15_000)
+  await Bun.sleep(30)
+
+  expect(lucas.stdout.filter((line) => line.includes(id))).toEqual([])
+  expect(lucas.spawned).toEqual([])
+})
+
+test('run in the foreground exits 0 when the review was submitted', async () => {
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+  const id = await receiveUnprocessed()
+  lucas.deps.spawnRunner = () => {
+    const exited = openMessaging(lucas.deps)
+      .then((messaging) => submitReview(messaging, { id, event: 'APPROVE', body: 'ok' }))
+      .then(() => 0)
+    return { exited, kill: () => {} }
+  }
+
+  expect(await lucas.run('run', id)).toBe(0)
+  expect((await store()).get(id)?.state).toBe('done')
+})
+
+test('run in the foreground exits 1 when the review was not started', async () => {
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+  const id = await receiveUnprocessed()
+  lucas.github.addPr(pullRequest({ baseRefName: 'production', state: 'CLOSED' }))
+
+  expect(await lucas.run('run', id)).toBe(1)
+  expect(lucas.spawned).toEqual([])
 })

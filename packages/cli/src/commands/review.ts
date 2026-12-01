@@ -4,7 +4,7 @@ import type { Deps } from '../deps'
 import { CliError, UsageError } from '../errors'
 import { openMessaging } from '../inbound'
 import { describeRefusal, incomingRequest, submitReview } from '../review-submit'
-import { parseCommand, requirePositionals } from './args'
+import { parseCommand, requireMessageIdArgument } from './args'
 
 const USAGE = `Uso: agentlink review submit <id> (--approve | --comment) (--body <texto> | --body-file <arquivo>)
      agentlink review show <id> [--json]`
@@ -33,7 +33,7 @@ async function submit(args: string[], deps: Deps): Promise<void> {
     { approve: { type: 'boolean' }, comment: { type: 'boolean' }, body: { type: 'string' }, 'body-file': { type: 'string' } },
     SUBMIT_USAGE,
   )
-  const [id] = requirePositionals(positionals, 1, SUBMIT_USAGE) as [string]
+  const id = requireMessageIdArgument(positionals, SUBMIT_USAGE)
   assertAgentOwnsRequest(deps, id)
   if ([values.approve, values.comment].filter(Boolean).length !== 1) {
     throw new UsageError(`Informe exatamente um entre --approve e --comment.\n${SUBMIT_USAGE}`)
@@ -59,7 +59,7 @@ async function submit(args: string[], deps: Deps): Promise<void> {
 
 async function show(args: string[], deps: Deps): Promise<void> {
   const { positionals, values } = parseCommand(args, { json: { type: 'boolean' } }, SHOW_USAGE)
-  const [id] = requirePositionals(positionals, 1, SHOW_USAGE) as [string]
+  const id = requireMessageIdArgument(positionals, SHOW_USAGE)
   assertAgentOwnsRequest(deps, id)
   const request = incomingRequest((await deps.store()).get(id))
   if (request === null) throw new CliError(`Pedido de revisão ${id} não encontrado.`)

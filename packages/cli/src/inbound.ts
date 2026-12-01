@@ -1,4 +1,5 @@
 import {
+  isMessageId,
   openEnvelope,
   parsePrUrl,
   sealEnvelope,
@@ -23,7 +24,7 @@ export type InboundOutcome =
   | { kind: 'result'; id: string }
   | { kind: 'unsupported'; id: string }
   | { kind: 'duplicate'; id: string }
-  | { kind: 'dropped'; reason: 'unknown-sender' | 'bad-signature' | 'decrypt-failed' }
+  | { kind: 'dropped'; reason: 'invalid-id' | 'unknown-sender' | 'bad-signature' | 'decrypt-failed' }
 
 export interface Messaging {
   deps: Deps
@@ -36,6 +37,7 @@ type ReviewResult = Extract<Payload, { type: 'review-result' }>
 type DropReason = Extract<InboundOutcome, { kind: 'dropped' }>['reason']
 
 const DROP_TEXTS: Record<DropReason, string> = {
+  'invalid-id': 'id inválido',
   'unknown-sender': 'remetente não pareado',
   'bad-signature': 'assinatura inválida',
   'decrypt-failed': 'falha ao decifrar',
@@ -82,15 +84,17 @@ function canonicalPrUrl(prUrl: string): string {
   return parsed.canonicalUrl
 }
 
-export async function notifyAwaitingRelease(deps: Deps, peer: string, prUrl: string): Promise<void> {
-  await notifyQuietly(deps, 'agentlink: revisão aguardando você', `${peer} pediu revisão de ${prUrl}`)
+export function notifyAwaitingRelease(deps: Deps, peer: string, prUrl: string): void {
+  notifyInBackground(deps, 'agentlink: revisão aguardando você', `${peer} pediu revisão de ${prUrl}`)
 }
 
-async function notifyQuietly(deps: Deps, title: string, body: string): Promise<void> {
-  try {
-    await deps.notifier.notify(title, body)
-  } catch (error) {
+function notifyInBackground(deps: Deps, title: string, body: string): void {
+  const report = (error: unknown) =>
     deps.stderr(`Não foi possível enviar a notificação: ${error instanceof Error ? error.message : String(error)}`)
+  try {
+    deps.notifier.notify(title, body).catch(report)
+  } catch (error) {
+    report(error)
   }
 }
 
@@ -131,6 +135,7 @@ export async function sendResult(messaging: Messaging, requestId: string, status
 
 export async function handleEnvelope(messaging: Messaging, envelope: Envelope): Promise<InboundOutcome> {
   const { deps, session, store } = messaging
+  if (!isMessageId(envelope.id)) return drop(deps, envelope, 'invalid-id')
   const peer = knownPeer(messaging, envelope.from)
   if (peer === undefined) return drop(deps, envelope, 'unknown-sender')
 
@@ -174,7 +179,7 @@ async function handleRequest(messaging: Messaging, envelope: Envelope, request: 
   const inserted = store.insert({ id: envelope.id, direction: 'in', peer: envelope.from, payload, state: 'pending' })
   if (inserted === 'duplicate') return { kind: 'duplicate', id: envelope.id }
   if (decision.decision === 'auto') return { kind: 'queued', id: envelope.id }
-  await notifyAwaitingRelease(deps, envelope.from, prUrl)
+  notifyAwaitingRelease(deps, envelope.from, prUrl)
   return { kind: 'held', id: envelope.id }
 }
 
@@ -210,6 +215,6 @@ async function handleResult(messaging: Messaging, envelope: Envelope, result: Re
   if (request !== undefined) store.update(request.id, { state: 'done' })
 
   const verdict = `${prUrl}: ${STATUS_LABELS[status]}`
-  await notifyQuietly(deps, `agentlink: ${envelope.from} respondeu`, summary === '' ? verdict : `${verdict}. ${summary}`)
+  notifyInBackground(deps, `agentlink: ${envelope.from} respondeu`, summary === '' ? verdict : `${verdict}. ${summary}`)
   return { kind: 'result', id: envelope.id }
 }
