@@ -138,6 +138,7 @@ test('a PR retargeted to production after start is refused as not-released', asy
 test('a released production request is approved', async () => {
   lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
   const id = await receivedRequest()
+  lucas.holdWatchLock()
   expect(await lucas.run('run', id)).toBe(0)
   const messaging = await openMessaging(lucas.deps)
   await startReview(messaging, id)
@@ -380,6 +381,7 @@ test('decline of a finished or unknown request exits 1 and sends nothing', async
 test('run marks a held request as released', async () => {
   lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
   const id = await receivedRequest()
+  lucas.holdWatchLock()
 
   expect(await lucas.run('run', id)).toBe(0)
 
@@ -545,6 +547,7 @@ test.each([
 test('a stale requeue of a manual request clears the release and asks the owner again', async () => {
   lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
   const id = await receivedRequest()
+  lucas.holdWatchLock()
   await lucas.run('run', id)
   const messaging = await openMessaging(lucas.deps)
   await startReview(messaging, id)

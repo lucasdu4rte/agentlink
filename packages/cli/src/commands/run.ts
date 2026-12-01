@@ -1,8 +1,10 @@
 import type { Deps } from '../deps'
 import { CliError } from '../errors'
 import { openMessaging } from '../inbound'
+import { acquireLock } from '../lock'
 import { describeReason, evaluateRequest } from '../policy'
 import { fetchPullRequest, incomingRequest, rejectReview } from '../review-submit'
+import { ReviewQueue } from '../runner'
 import { parseCommand, requirePositionals } from './args'
 
 const USAGE = 'Uso: agentlink run <id>'
@@ -25,5 +27,17 @@ export async function run(args: string[], deps: Deps): Promise<void> {
   if (decision.decision !== 'manual') throw new CliError(`O pedido ${id} não está aguardando liberação.`)
 
   store.update(id, { released: true })
-  deps.stdout(`Pedido ${id} liberado. O watch vai iniciar a revisão.`)
+  const lock = acquireLock(deps.configDir)
+  if (lock === null) {
+    deps.stdout(`Pedido ${id} liberado. O watch vai iniciar a revisão.`)
+    return
+  }
+  try {
+    deps.stdout(`Pedido ${id} liberado. Executando a revisão agora.`)
+    const queue = new ReviewQueue(deps)
+    queue.enqueue(id)
+    await queue.idle()
+  } finally {
+    lock.release()
+  }
 }

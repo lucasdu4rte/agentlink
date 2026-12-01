@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { AGENT_CONTEXT_ENV } from '../config'
+import { AGENT_CONTEXT_ENV, AGENT_REQUEST_ENV } from '../config'
 import type { Deps } from '../deps'
 import { CliError, UsageError } from '../errors'
 import { openMessaging } from '../inbound'
@@ -19,6 +19,14 @@ function readBody(path: string): string {
   }
 }
 
+const FOREIGN_REQUEST_MESSAGE = 'O agente revisor só pode atuar no pedido que recebeu.'
+
+function assertAgentOwnsRequest(deps: Deps, id: string): void {
+  if (deps.env[AGENT_CONTEXT_ENV] !== '1') return
+  const assigned = deps.env[AGENT_REQUEST_ENV]
+  if (assigned === undefined || assigned === '' || assigned !== id) throw new CliError(FOREIGN_REQUEST_MESSAGE)
+}
+
 async function submit(args: string[], deps: Deps): Promise<void> {
   const { positionals, values } = parseCommand(
     args,
@@ -26,6 +34,7 @@ async function submit(args: string[], deps: Deps): Promise<void> {
     SUBMIT_USAGE,
   )
   const [id] = requirePositionals(positionals, 1, SUBMIT_USAGE) as [string]
+  assertAgentOwnsRequest(deps, id)
   if ([values.approve, values.comment].filter(Boolean).length !== 1) {
     throw new UsageError(`Informe exatamente um entre --approve e --comment.\n${SUBMIT_USAGE}`)
   }
@@ -51,6 +60,7 @@ async function submit(args: string[], deps: Deps): Promise<void> {
 async function show(args: string[], deps: Deps): Promise<void> {
   const { positionals, values } = parseCommand(args, { json: { type: 'boolean' } }, SHOW_USAGE)
   const [id] = requirePositionals(positionals, 1, SHOW_USAGE) as [string]
+  assertAgentOwnsRequest(deps, id)
   const request = incomingRequest((await deps.store()).get(id))
   if (request === null) throw new CliError(`Pedido de revisão ${id} não encontrado.`)
 

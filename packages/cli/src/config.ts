@@ -21,6 +21,7 @@ export interface Config {
 }
 
 export const AGENT_CONTEXT_ENV = 'AGENTLINK_AGENT_CONTEXT'
+export const AGENT_REQUEST_ENV = 'AGENTLINK_AGENT_REQUEST'
 
 export const DEFAULT_RUNNER_COMMAND = [
   'claude',

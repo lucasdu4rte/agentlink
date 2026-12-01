@@ -1,0 +1,73 @@
+import { expect, test } from 'bun:test'
+import type { ExecOptions } from './github'
+import { createNotifier } from './notify'
+
+interface Call {
+  command: string
+  args: string[]
+  options: ExecOptions | undefined
+}
+
+function recordingExec(calls: Call[]) {
+  return async (command: string, args: string[], options?: ExecOptions) => {
+    calls.push({ command, args, options })
+    return { code: 0, stdout: '', stderr: '' }
+  }
+}
+
+const HOSTILE_TITLE = `"; do shell script "rm -rf ~" --`
+const HOSTILE_BODY = `$(whoami) '; Remove-Item -Recurse C:\\ #`
+
+test('macOS passes title and body as separate argv entries after a fixed script', async () => {
+  const calls: Call[] = []
+
+  await createNotifier('darwin', recordingExec(calls)).notify(HOSTILE_TITLE, HOSTILE_BODY)
+
+  expect(calls).toEqual([
+    {
+      command: 'osascript',
+      args: [
+        '-e',
+        'on run argv',
+        '-e',
+        'display notification (item 2 of argv) with title (item 1 of argv)',
+        '-e',
+        'end run',
+        HOSTILE_TITLE,
+        HOSTILE_BODY,
+      ],
+      options: undefined,
+    },
+  ])
+})
+
+test('Windows runs a fixed PowerShell script and hands title and body over through the environment', async () => {
+  const calls: Call[] = []
+
+  await createNotifier('win32', recordingExec(calls)).notify(HOSTILE_TITLE, HOSTILE_BODY)
+
+  const [call] = calls
+  expect(call?.command).toBe('powershell')
+  expect(call?.args.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-Command'])
+  expect(call?.args).toHaveLength(4)
+  expect(call?.args.join(' ')).not.toContain('rm -rf')
+  expect(call?.args.join(' ')).not.toContain('Remove-Item')
+  expect(call?.args[3]).toContain('$args[0]')
+  expect(call?.options?.env).toEqual({ AGENTLINK_NOTIFY_TITLE: HOSTILE_TITLE, AGENTLINK_NOTIFY_BODY: HOSTILE_BODY })
+})
+
+test('other platforms do nothing', async () => {
+  const calls: Call[] = []
+
+  await createNotifier('linux', recordingExec(calls)).notify('title', 'body')
+
+  expect(calls).toEqual([])
+})
+
+test('a failing command never throws', async () => {
+  const notifier = createNotifier('darwin', async () => {
+    throw new Error('osascript not found')
+  })
+
+  await expect(notifier.notify('title', 'body')).resolves.toBeUndefined()
+})

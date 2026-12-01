@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { createFakeRelay, type FakeRelay } from '../test/fake-relay'
 import { createPairedDevices, type Device, type PairedDevices } from '../test/harness'
-import { AGENT_CONTEXT_ENV } from './config'
+import { AGENT_CONTEXT_ENV, AGENT_REQUEST_ENV } from './config'
 import type { PullRequestInfo } from './github'
 import { openMessaging } from './inbound'
 import { startReview } from './review-submit'
@@ -35,8 +35,9 @@ async function heldRequest(): Promise<string> {
   return stored!.id
 }
 
-function enterAgentContext(): void {
+function enterAgentContext(requestId?: string): void {
   lucas.deps.env[AGENT_CONTEXT_ENV] = '1'
+  if (requestId !== undefined) lucas.deps.env[AGENT_REQUEST_ENV] = requestId
   lucas.stderr.length = 0
 }
 
@@ -126,7 +127,7 @@ test('review show and review submit still work in the agent context', async () =
   lucas.github.addPr(pullRequest({ baseRefName: 'dev' }))
   const id = await heldRequest()
   await startReview(await openMessaging(lucas.deps), id)
-  enterAgentContext()
+  enterAgentContext(id)
 
   expect(await lucas.run('review', 'show', id, '--json')).toBe(0)
   expect(await lucas.run('review', 'submit', id, '--approve', '--body', 'ok')).toBe(0)
@@ -139,11 +140,55 @@ test('review submit refuses --body-file from the agent context without reading i
   lucas.github.addPr(pullRequest({ baseRefName: 'dev' }))
   const id = await heldRequest()
   await startReview(await openMessaging(lucas.deps), id)
-  enterAgentContext()
+  enterAgentContext(id)
 
   expect(await lucas.run('review', 'submit', id, '--approve', '--body-file', '/nonexistent/body.md')).toBe(1)
 
   expect(lucas.stderr).toEqual(['O agente revisor deve usar --body; --body-file não é permitido.'])
   expect(lucas.github.reviews).toEqual([])
   expect((await lucas.deps.store()).get(id)?.state).toBe('processing')
+})
+
+const FOREIGN_REQUEST = 'O agente revisor só pode atuar no pedido que recebeu.'
+
+async function processingRequests(): Promise<{ own: string; other: string }> {
+  lucas.github.addPr(pullRequest({ baseRefName: 'dev' }))
+  const own = await heldRequest()
+  lucas.github.addPr(pullRequest({ number: 43, baseRefName: 'dev' }))
+  await luis.run('send', 'lucas', 'review-request', '--pr', 'https://github.com/labflix/api/pull/43')
+  await lucas.run('inbox')
+  const other = (await lucas.deps.store()).list({ direction: 'in' }).find((message) => message.id !== own)!.id
+  const messaging = await openMessaging(lucas.deps)
+  await startReview(messaging, own)
+  await startReview(messaging, other)
+  return { own, other }
+}
+
+test('review show and submit refuse a request other than the one assigned to the agent', async () => {
+  const { own, other } = await processingRequests()
+  enterAgentContext(own)
+
+  expect(await lucas.run('review', 'show', other)).toBe(1)
+  expect(await lucas.run('review', 'submit', other, '--approve', '--body', 'ok')).toBe(1)
+
+  expect(lucas.stderr).toEqual([FOREIGN_REQUEST, FOREIGN_REQUEST])
+  expect(lucas.github.reviews).toEqual([])
+  expect((await lucas.deps.store()).get(other)?.state).toBe('processing')
+})
+
+test('review show and submit refuse every request when none is assigned to the agent', async () => {
+  const { own } = await processingRequests()
+  enterAgentContext()
+
+  expect(await lucas.run('review', 'show', own)).toBe(1)
+  expect(await lucas.run('review', 'submit', own, '--approve', '--body', 'ok')).toBe(1)
+
+  expect(lucas.stderr).toEqual([FOREIGN_REQUEST, FOREIGN_REQUEST])
+  expect(lucas.github.reviews).toEqual([])
+})
+
+test('outside the agent context the assigned request variable is not required', async () => {
+  const { other } = await processingRequests()
+
+  expect(await lucas.run('review', 'show', other)).toBe(0)
 })

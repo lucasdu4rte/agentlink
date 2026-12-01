@@ -1,0 +1,299 @@
+import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { openEnvelope, toPublicIdentity, type Payload } from '@agentlink/protocol'
+import { FakeTimers } from '../test/fake-timers'
+import { createFakeRelay, type FakeRelay } from '../test/fake-relay'
+import { createPairedDevices, type Device, type PairedDevices } from '../test/harness'
+import { acquireLock } from './lock'
+import type { PullRequestInfo } from './github'
+import { openMessaging, sendPayload } from './inbound'
+import { startReview } from './review-submit'
+import type { RunnerProcess } from './runner'
+import { ALREADY_RUNNING_MESSAGE, REPLACED_MESSAGE, watch } from './watch'
+
+const PR_URL = 'https://github.com/labflix/api/pull/42'
+
+let relay: FakeRelay
+let devices: PairedDevices
+let lucas: Device
+let luis: Device
+let timers: FakeTimers
+let controller: AbortController
+let running: Promise<number>[]
+
+function pullRequest(overrides: Partial<PullRequestInfo> = {}): PullRequestInfo {
+  return { owner: 'labflix', repo: 'api', number: 42, author: 'luis-gh', state: 'OPEN', baseRefName: 'dev', headRefOid: 'abc', checks: 'none', ...overrides }
+}
+
+beforeEach(async () => {
+  relay = createFakeRelay()
+  devices = await createPairedDevices(relay)
+  lucas = devices.reviewer
+  luis = devices.author
+  lucas.github.addPr(pullRequest())
+  timers = new FakeTimers()
+  controller = new AbortController()
+  running = []
+})
+
+afterEach(async () => {
+  controller.abort()
+  await Promise.all(running)
+  devices.cleanup()
+})
+
+function startWatch(): Promise<number> {
+  const promise = watch(lucas.deps, controller.signal, { timers })
+  running.push(promise)
+  return promise
+}
+
+async function until(condition: () => boolean, description: string): Promise<void> {
+  for (let attempt = 0; attempt < 400; attempt += 1) {
+    if (condition()) return
+    await Bun.sleep(5)
+  }
+  throw new Error(`timed out waiting for ${description}`)
+}
+
+async function store() {
+  return lucas.deps.store()
+}
+
+async function receiveUnprocessed(prUrl = PR_URL): Promise<string> {
+  await luis.run('send', 'lucas', 'review-request', '--pr', prUrl)
+  await lucas.run('inbox')
+  return (await store()).list({ direction: 'in' })[0]!.id
+}
+
+async function openedReplies(): Promise<Payload[]> {
+  const sender = toPublicIdentity('lucas', (await lucas.deps.keys.load())!)
+  const recipientKeys = (await luis.deps.keys.load())!
+  return relay.queued('luis').map((envelope) => {
+    const opened = openEnvelope({ envelope, recipientKeys, sender })
+    if (!opened.ok) throw new Error(`could not open: ${opened.reason}`)
+    return opened.payload
+  })
+}
+
+function gatedRunner(): { release(): void; started(): number } {
+  let started = 0
+  const gates: (() => void)[] = []
+  lucas.deps.spawnRunner = () => {
+    started += 1
+    const exited = new Promise<number>((resolve) => gates.push(() => resolve(0)))
+    return { exited, kill: () => {} } satisfies RunnerProcess
+  }
+  return { release: () => gates.splice(0).forEach((open) => open()), started: () => started }
+}
+
+test('a second watch exits 1 with "já existe um watch rodando" and processes nothing', async () => {
+  lucas.holdWatchLock()
+  await luis.run('send', 'lucas', 'review-request', '--pr', PR_URL)
+
+  expect(await startWatch()).toBe(1)
+
+  expect(lucas.stderr).toEqual([ALREADY_RUNNING_MESSAGE])
+  expect(relay.openSocketCount('lucas')).toBe(0)
+  expect(lucas.spawned).toEqual([])
+  expect(relay.queued('lucas')).toHaveLength(1)
+})
+
+test('on start, interrupted first-attempt reviews run again', async () => {
+  const id = await receiveUnprocessed()
+  await startReview(await openMessaging(lucas.deps), id)
+  expect((await store()).get(id)?.state).toBe('processing')
+
+  startWatch()
+  await until(() => lucas.spawned.length === 1, 'the interrupted review to run again')
+
+  expect(lucas.spawned[0]?.options.env.AGENTLINK_AGENT_REQUEST).toBe(id)
+})
+
+test('on start, twice-interrupted reviews are failed and replied', async () => {
+  const id = await receiveUnprocessed()
+  const messaging = await openMessaging(lucas.deps)
+  await startReview(messaging, id)
+  messaging.store.update(id, { state: 'pending' })
+  await startReview(messaging, id)
+
+  startWatch()
+  await until(() => relay.queued('luis').length === 1, 'the interrupted reply')
+
+  expect(await store().then((s) => s.get(id))).toMatchObject({ state: 'failed', error: 'interrupted twice' })
+  expect(await openedReplies()).toEqual([{ v: 1, type: 'review-result', body: { prUrl: PR_URL, status: 'failed', summary: 'revisão interrompida' } }])
+  expect(lucas.spawned).toEqual([])
+})
+
+test('an automatic request received while watching is reviewed and logged without its content', async () => {
+  startWatch()
+  await until(() => relay.openSocketCount('lucas') === 1, 'the connection')
+  await luis.run('send', 'lucas', 'review-request', '--pr', PR_URL)
+  await until(() => lucas.spawned.length === 1, 'the review to start')
+  await until(() => lucas.stdout.some((line) => line.startsWith('Revisão falhou')), 'the review to finish')
+
+  expect(lucas.stdout).toContain('Conectado ao relay como lucas')
+  expect(lucas.stdout.some((line) => line === `Pedido recebido de luis: ${PR_URL}`)).toBe(true)
+  expect(lucas.stdout.some((line) => line.startsWith('Revisão iniciada: '))).toBe(true)
+  await until(() => relay.queued('lucas').length === 0, 'the ack')
+})
+
+test('a held request is not enqueued until released', async () => {
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+  startWatch()
+  await until(() => relay.openSocketCount('lucas') === 1, 'the connection')
+  await luis.run('send', 'lucas', 'review-request', '--pr', PR_URL)
+  await until(() => lucas.notifications.length === 1, 'the awaiting-release notification')
+  const [held] = (await store()).list({ direction: 'in' })
+
+  await timers.advance(15_000)
+  expect(lucas.spawned).toEqual([])
+  expect(lucas.stdout.some((line) => line.includes(`agentlink run ${held!.id}`))).toBe(true)
+
+  expect(await lucas.run('run', held!.id)).toBe(0)
+  expect(lucas.stdout).toContain(`Pedido ${held!.id} liberado. O watch vai iniciar a revisão.`)
+  expect(lucas.spawned).toEqual([])
+  await timers.advance(15_000)
+  await until(() => lucas.spawned.length === 1, 'the released request to run')
+
+  expect(lucas.spawned[0]?.options.env.AGENTLINK_AGENT_REQUEST).toBe(held!.id)
+})
+
+test('a request released before the watch starts runs on start', async () => {
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+  const id = await receiveUnprocessed()
+  const releaseLock = lucas.holdWatchLock()
+  await lucas.run('run', id)
+  releaseLock()
+
+  startWatch()
+  await until(() => lucas.spawned.length === 1, 'the released request to run')
+})
+
+test('a review-result only notifies', async () => {
+  startWatch()
+  await until(() => relay.openSocketCount('lucas') === 1, 'the connection')
+  const reviewer = await openMessaging(luis.deps)
+
+  await sendPayload(reviewer, 'lucas', { v: 1, type: 'review-result', body: { prUrl: PR_URL, status: 'approved', summary: 'tudo certo' } })
+  await until(() => lucas.stdout.includes('Resposta de revisão recebida'), 'the log line')
+
+  expect(lucas.notifications[0]?.title).toBe('agentlink: luis respondeu')
+  expect(lucas.spawned).toEqual([])
+  expect(lucas.stdout).toContain('Resposta de revisão recebida')
+  expect(lucas.stdout.join('\n')).not.toContain('tudo certo')
+})
+
+test('abort signal closes the connection, waits for the running review and releases the lock', async () => {
+  const runner = gatedRunner()
+  const done = startWatch()
+  await until(() => relay.openSocketCount('lucas') === 1, 'the connection')
+  await luis.run('send', 'lucas', 'review-request', '--pr', PR_URL)
+  await until(() => runner.started() === 1, 'the review to start')
+
+  controller.abort()
+  await until(() => relay.openSocketCount('lucas') === 0, 'the connection to close')
+  let finished = false
+  void done.then(() => {
+    finished = true
+  })
+  await Bun.sleep(30)
+  expect(finished).toBe(false)
+  expect(existsSync(join(lucas.deps.configDir, 'watch.lock'))).toBe(true)
+
+  runner.release()
+
+  expect(await done).toBe(0)
+  expect(existsSync(join(lucas.deps.configDir, 'watch.lock'))).toBe(false)
+  expect(acquireLock(lucas.deps.configDir)).not.toBeNull()
+})
+
+test('an already aborted signal starts nothing that outlives the watch', async () => {
+  controller.abort()
+
+  expect(await startWatch()).toBe(0)
+
+  expect(relay.openSocketCount('lucas')).toBe(0)
+  expect(acquireLock(lucas.deps.configDir)).not.toBeNull()
+})
+
+test('a notifier that throws does not stop the watch', async () => {
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+  lucas.deps.notifier = {
+    notify: async () => {
+      throw new Error('no notification daemon')
+    },
+  }
+  startWatch()
+  await until(() => relay.openSocketCount('lucas') === 1, 'the connection')
+
+  await luis.run('send', 'lucas', 'review-request', '--pr', PR_URL)
+  await until(() => lucas.stderr.some((line) => line.includes('Não foi possível enviar a notificação')), 'the notifier failure')
+  lucas.github.addPr(pullRequest({ number: 43, baseRefName: 'dev' }))
+  await luis.run('send', 'lucas', 'review-request', '--pr', 'https://github.com/labflix/api/pull/43')
+
+  await until(() => lucas.spawned.length === 1, 'the next request to run')
+})
+
+test('being replaced by another instance stops the watch with exit 1 after the running review', async () => {
+  const runner = gatedRunner()
+  const done = startWatch()
+  await until(() => relay.openSocketCount('lucas') === 1, 'the connection')
+  await luis.run('send', 'lucas', 'review-request', '--pr', PR_URL)
+  await until(() => runner.started() === 1, 'the review to start')
+
+  const intruder = (await openMessaging(lucas.deps)).session.client.connect({ onEnvelope: async () => {} })
+  await until(() => lucas.stderr.includes(REPLACED_MESSAGE), 'the replacement')
+  runner.release()
+
+  expect(await done).toBe(1)
+  expect(existsSync(join(lucas.deps.configDir, 'watch.lock'))).toBe(false)
+  intruder.close()
+})
+
+test('a failure while handling an envelope is logged once and fetched again after 30 seconds', async () => {
+  const viewPr = lucas.github.viewPr
+  let failures = 1
+  lucas.github.viewPr = async (prUrl) => {
+    if (failures-- > 0) throw new Error('network blip')
+    return viewPr(prUrl)
+  }
+  startWatch()
+  await until(() => relay.openSocketCount('lucas') === 1, 'the connection')
+
+  await luis.run('send', 'lucas', 'review-request', '--pr', PR_URL)
+  await until(() => lucas.stderr.length === 1, 'the failure log')
+  expect(lucas.stderr[0]).toBe('Falha ao processar uma mensagem recebida: network blip')
+  expect(lucas.spawned).toEqual([])
+  expect(relay.queued('lucas')).toHaveLength(1)
+
+  await timers.advance(30_000)
+  await until(() => lucas.spawned.length === 1, 'the retried message to run')
+  await until(() => relay.queued('lucas').length === 0, 'the ack')
+  expect(lucas.stderr).toHaveLength(1)
+})
+
+test('the run command executes the review in the foreground when no watch holds the lock', async () => {
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+  const id = await receiveUnprocessed()
+
+  expect(await lucas.run('run', id)).toBe(0)
+
+  expect(lucas.stdout).toContain(`Pedido ${id} liberado. Executando a revisão agora.`)
+  expect(lucas.spawned).toHaveLength(1)
+  expect(lucas.spawned[0]?.options.env.AGENTLINK_AGENT_REQUEST).toBe(id)
+  expect(acquireLock(lucas.deps.configDir)).not.toBeNull()
+})
+
+test('the watch command refuses to start twice', async () => {
+  lucas.holdWatchLock()
+
+  expect(await lucas.run('watch')).toBe(1)
+
+  expect(lucas.stderr).toEqual([ALREADY_RUNNING_MESSAGE])
+})
+
+test('the watch command rejects extra arguments', async () => {
+  expect(await lucas.run('watch', 'now')).toBe(2)
+})

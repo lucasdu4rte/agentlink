@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadConfig, saveConfig, type Config } from '../src/config'
 import { keyAccessFor, type Deps } from '../src/deps'
+import { acquireLock, type Lock } from '../src/lock'
 import { run } from '../src/main'
 import { RelayClient } from '../src/relay-client'
+import type { SpawnOptions } from '../src/runner'
 import { loadOrCreateStorageKey, type SecretStore } from '../src/secrets'
 import { MessageStore } from '../src/store'
 import { INVITE_SECRET, type FakeRelay } from './fake-relay'
@@ -35,8 +37,15 @@ export interface Notification {
   body: string
 }
 
+export interface SpawnCall {
+  command: string[]
+  options: SpawnOptions
+}
+
 export interface Device {
   deps: Deps
+  spawned: SpawnCall[]
+  holdWatchLock(): () => void
   github: FakeGitHub
   notifications: Notification[]
   stdout: string[]
@@ -64,6 +73,8 @@ export function createDevice(fake: FakeRelay, options: DeviceOptions = {}): Devi
   const answers = [...(options.answers ?? [])]
   const github = createFakeGitHub()
   const notifications: Notification[] = []
+  const spawned: SpawnCall[] = []
+  const heldLocks: Lock[] = []
   let store: MessageStore | null = null
 
   const deps: Deps = {
@@ -76,6 +87,10 @@ export function createDevice(fake: FakeRelay, options: DeviceOptions = {}): Devi
       notify: async (title, body) => {
         notifications.push({ title, body })
       },
+    },
+    spawnRunner: (command, spawnOptions) => {
+      spawned.push({ command, options: spawnOptions })
+      return { exited: Promise.resolve(0), kill: () => {} }
     },
     keys: keyAccessFor(secrets),
     store: async () => {
@@ -98,6 +113,13 @@ export function createDevice(fake: FakeRelay, options: DeviceOptions = {}): Devi
 
   return {
     deps,
+    spawned,
+    holdWatchLock: () => {
+      const lock = acquireLock(configDir)
+      if (lock === null) throw new Error('a watch lock is already held')
+      heldLocks.push(lock)
+      return () => lock.release()
+    },
     github,
     notifications,
     stdout,
@@ -108,6 +130,7 @@ export function createDevice(fake: FakeRelay, options: DeviceOptions = {}): Devi
     config: () => loadConfig(configDir),
     saveConfig: (config) => saveConfig(configDir, config),
     cleanup: () => {
+      for (const lock of heldLocks) lock.release()
       store?.close()
       rmSync(configDir, { recursive: true, force: true })
     },

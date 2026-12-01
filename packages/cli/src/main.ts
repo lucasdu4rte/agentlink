@@ -10,10 +10,12 @@ import { run as runReview } from './commands/run'
 import { send } from './commands/send'
 import { status } from './commands/status'
 import { unpair } from './commands/unpair'
+import { watchCommand } from './commands/watch'
 import { AGENT_CONTEXT_ENV, loadConfig, saveConfig } from './config'
 import { keyAccessFor, type Deps } from './deps'
 import { CliError, describeRelayError } from './errors'
 import { createGitHub, type GitHub } from './github'
+import { createNotifier } from './notify'
 import { dataDir } from './paths'
 import { promptUser } from './prompt'
 import { RelayClient, RelayError } from './relay-client'
@@ -37,12 +39,14 @@ Comandos:
   review show <id> [--json]      mostra o que revisar em um pedido em andamento
   review submit <id> (--approve | --comment) (--body <texto> | --body-file <arquivo>)
                                  publica a revisão no GitHub, após rechecar a política
-  run <id>                       libera um pedido que aguarda liberação manual
+  run <id>                       libera um pedido que aguarda liberação manual e,
+                                 sem watch ativo, executa a revisão
+  watch                          recebe pedidos e revisa um de cada vez (Ctrl+C encerra)
   decline <id>                   recusa um pedido e avisa o autor`
 
-type Command = (args: string[], deps: Deps) => Promise<void>
+type Command = (args: string[], deps: Deps) => Promise<void | number>
 
-const COMMANDS: Record<string, Command> = { init, pair, unpair, status, send, inbox, history, ack, review, run: runReview, decline }
+const COMMANDS: Record<string, Command> = { init, pair, unpair, status, send, inbox, history, ack, review, run: runReview, decline, watch: watchCommand }
 
 function lazyGitHub(create: () => GitHub): GitHub {
   let instance: GitHub | null = null
@@ -63,7 +67,7 @@ function createDeps(env: NodeJS.ProcessEnv): { deps: Deps; dispose(): void } {
     env,
     config: { load: () => loadConfig(configDir), save: (config) => saveConfig(configDir, config) },
     secrets,
-    notifier: { notify: async () => {} },
+    notifier: createNotifier(),
     github: lazyGitHub(() => createGitHub({ ghUser: loadConfig(configDir).github.ghUser, env })),
     keys: keyAccessFor(secrets),
     store: async () => {
@@ -122,8 +126,7 @@ export async function run(argv: string[], overrides: Partial<Deps> = {}): Promis
       deps.stderr(name === undefined ? USAGE : `Comando desconhecido: ${name}\n\n${USAGE}`)
       return 2
     }
-    await command(args, deps)
-    return 0
+    return (await command(args, deps)) ?? 0
   } catch (error) {
     return reportFailure(error, deps)
   } finally {
