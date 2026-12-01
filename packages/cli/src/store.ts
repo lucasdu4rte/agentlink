@@ -14,6 +14,7 @@ export interface StoredMessage {
   state: MessageState
   attempts: number
   released: boolean
+  releasedSha: string | null
   headSha: string | null
   error: string | null
   createdAt: string
@@ -21,7 +22,7 @@ export interface StoredMessage {
 }
 
 type NewMessage = Pick<StoredMessage, 'id' | 'direction' | 'peer' | 'payload' | 'state'>
-type MessageChanges = Partial<Pick<StoredMessage, 'state' | 'released' | 'headSha' | 'error'>>
+type MessageChanges = Partial<Pick<StoredMessage, 'state' | 'released' | 'releasedSha' | 'headSha' | 'error'>>
 interface ListFilter {
   peer?: string
   since?: Date
@@ -37,6 +38,7 @@ interface Row {
   state: MessageState
   attempts: number
   released: number
+  released_sha: string | null
   head_sha: string | null
   error: string | null
   created_at: string
@@ -58,6 +60,7 @@ const SCHEMA = `
     state TEXT NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,
     released INTEGER NOT NULL DEFAULT 0,
+    released_sha TEXT,
     head_sha TEXT,
     error TEXT,
     created_at TEXT NOT NULL,
@@ -65,6 +68,8 @@ const SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS messages_created_at ON messages (created_at);
 `
+
+const ADDED_COLUMNS: ReadonlyArray<{ name: string; definition: string }> = [{ name: 'released_sha', definition: 'TEXT' }]
 
 export class MessageStore {
   private readonly db: Database
@@ -81,6 +86,7 @@ export class MessageStore {
       this.db.run('PRAGMA busy_timeout = 5000')
       this.db.run('PRAGMA journal_mode = WAL')
       this.db.run(SCHEMA)
+      this.addMissingColumns()
       this.verifyStorageKey()
     } catch (error) {
       this.db.close()
@@ -150,6 +156,10 @@ export class MessageStore {
       assignments.push('released = ?')
       values.push(changes.released ? 1 : 0)
     }
+    if (changes.releasedSha !== undefined) {
+      assignments.push('released_sha = ?')
+      values.push(changes.releasedSha)
+    }
     if (changes.headSha !== undefined) {
       assignments.push('head_sha = ?')
       values.push(changes.headSha)
@@ -165,6 +175,13 @@ export class MessageStore {
     const result = this.db
       .query("UPDATE messages SET state = 'processing', attempts = attempts + 1, head_sha = ?, updated_at = ? WHERE id = ? AND state = 'pending'")
       .run(headSha, this.timestamp(), id)
+    return result.changes > 0
+  }
+
+  clearRelease(id: string, releasedSha: string | null): boolean {
+    const result = this.db
+      .query('UPDATE messages SET released = 0, released_sha = NULL, updated_at = ? WHERE id = ? AND released = 1 AND released_sha IS ?')
+      .run(this.timestamp(), id, releasedSha)
     return result.changes > 0
   }
 
@@ -213,6 +230,16 @@ export class MessageStore {
     if (result.changes === 0) throw new Error(`message ${id} not found`)
   }
 
+  private addMissingColumns(): void {
+    const add = this.db.transaction(() => {
+      const existing = new Set((this.db.query('PRAGMA table_info(messages)').all() as { name: string }[]).map((column) => column.name))
+      for (const column of ADDED_COLUMNS) {
+        if (!existing.has(column.name)) this.db.run(`ALTER TABLE messages ADD COLUMN ${column.name} ${column.definition}`)
+      }
+    })
+    add.immediate()
+  }
+
   private timestamp(): string {
     return this.now().toISOString()
   }
@@ -252,6 +279,7 @@ export class MessageStore {
       state: row.state,
       attempts: row.attempts,
       released: row.released === 1,
+      releasedSha: row.released_sha,
       headSha: row.head_sha,
       error: row.error,
       createdAt: row.created_at,

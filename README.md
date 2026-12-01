@@ -144,7 +144,7 @@ A trava `AGENTLINK_AGENT_CONTEXT=1` continua no CLI como defesa extra: quem a de
 ## Decisões de implementação
 
 - **O CLI confirma (ack) a mensagem no relay assim que ela é gravada no banco local.** Daí em diante a mensagem não depende mais do relay. Se o processamento falhar antes disso, ela volta na próxima conexão.
-- **A liberação manual vale só para o commit liberado.** Se o PR recebe commits novos depois do `agentlink run <id>`, a revisão volta para pendente e exige nova liberação (`review submit` sai com código 3).
+- **A liberação manual vale só para o commit liberado.** O `agentlink run <id>` grava o commit atual do PR. A revisão só começa, e só é publicada, se o PR ainda estiver nesse commit. Commits novos depois da liberação, antes ou durante a revisão, devolvem o pedido para "aguardando liberação" e geram nova notificação; rode `agentlink run <id>` de novo para liberar o commit novo. A ligação ao commit sobrevive a uma queda do `watch`.
 - **Os ids das mensagens são ULIDs** (26 caracteres), validados na entrada.
 - Revisão aprovada começa com `[review por agente]`. Um problema vira `COMMENT`, nunca `REQUEST_CHANGES`.
 - Sem `watch` ativo, `agentlink run <id>` executa a revisão no próprio terminal; com `watch` ativo, só libera e o `watch` a executa na próxima varredura (até 15 s).

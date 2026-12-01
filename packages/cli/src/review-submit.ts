@@ -105,22 +105,33 @@ async function rejectClaimed(messaging: Messaging, id: string, reason: RejectRea
   }
 }
 
-export function isMissingRelease(decision: PolicyDecision, request: StoredMessage): boolean {
-  return decision.decision === 'manual' && !request.released
+function isReleasedFor(request: StoredMessage, pr: PullRequestInfo): boolean {
+  return request.released && request.releasedSha === pr.headRefOid
+}
+
+function isMissingRelease(decision: PolicyDecision, request: StoredMessage, pr: PullRequestInfo): boolean {
+  return decision.decision === 'manual' && !isReleasedFor(request, pr)
 }
 
 type IncomingRequest = StoredMessage & { payload: { type: 'review-request' } }
 
-function requeue(messaging: Messaging, id: string, changes: { released?: false } = {}): boolean {
+const RELEASE_CLEARED = { released: false, releasedSha: null } as const
+
+function requeue(messaging: Messaging, id: string, changes: { released?: false; releasedSha?: null } = {}): boolean {
   if (!messaging.store.transition(id, 'processing', 'pending')) return false
   messaging.store.update(id, { headSha: null, ...changes })
   return true
 }
 
-function requeueAwaitingRelease(messaging: Messaging, request: IncomingRequest, changes: { released?: false } = {}): boolean {
-  if (!requeue(messaging, request.id, changes)) return false
+function requeueAwaitingRelease(messaging: Messaging, request: IncomingRequest): boolean {
+  if (!requeue(messaging, request.id, RELEASE_CLEARED)) return false
   notifyAwaitingRelease(messaging.deps, request.peer, request.payload.body.prUrl)
   return true
+}
+
+function withdrawOutdatedRelease(messaging: Messaging, request: IncomingRequest): void {
+  if (!request.released || !messaging.store.clearRelease(request.id, request.releasedSha)) return
+  notifyAwaitingRelease(messaging.deps, request.peer, request.payload.body.prUrl)
 }
 
 export async function startReview(messaging: Messaging, id: string): Promise<{ prUrl: string; headSha: string }> {
@@ -136,7 +147,8 @@ export async function startReview(messaging: Messaging, id: string): Promise<{ p
     await rejectReview(messaging, id, decision.reason)
     throw new StartRefusedError(decision.reason, `Revisão recusada: ${describeReason(decision.reason)}.`)
   }
-  if (isMissingRelease(decision, request)) {
+  if (isMissingRelease(decision, request, pr)) {
+    withdrawOutdatedRelease(messaging, request)
     throw new StartRefusedError('not-released', `O pedido ${id} exige liberação. Rode \`agentlink run ${id}\`.`)
   }
 
@@ -186,13 +198,13 @@ export async function submitReview(
     await rejectClaimed(messaging, input.id, decision.reason)
     return { kind: 'refused', reason: decision.reason }
   }
-  if (isMissingRelease(decision, request)) {
+  if (pr.headRefOid !== request.headSha) {
+    const requeued = decision.decision === 'manual' ? requeueAwaitingRelease(messaging, request) : requeue(messaging, input.id)
+    return requeued ? { kind: 'stale' } : { kind: 'refused', reason: 'not-processing' }
+  }
+  if (isMissingRelease(decision, request, pr)) {
     if (!requeueAwaitingRelease(messaging, request)) return { kind: 'refused', reason: 'not-processing' }
     return { kind: 'refused', reason: 'not-released' }
-  }
-  if (pr.headRefOid !== request.headSha) {
-    const requeued = decision.decision === 'manual' ? requeueAwaitingRelease(messaging, request, { released: false }) : requeue(messaging, input.id)
-    return requeued ? { kind: 'stale' } : { kind: 'refused', reason: 'not-processing' }
   }
   if (!store.transition(input.id, 'processing', 'submitting')) return { kind: 'refused', reason: 'not-processing' }
 

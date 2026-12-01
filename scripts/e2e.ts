@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { loadConfig, saveConfig } from '../packages/cli/src/config'
+import { acquireLock } from '../packages/cli/src/lock'
 import { RelayClient } from '../packages/cli/src/relay-client'
 import { createSecretStore, loadDeviceKeys } from '../packages/cli/src/secrets'
 import { build, hostTarget } from './build'
@@ -13,6 +14,7 @@ const FAKE_RUNNER = join(import.meta.dir, 'fixtures/fake-runner.ts')
 const INVITE_SECRET = 'e2e-invite-secret'
 const ADMIN_SECRET = 'e2e-admin-secret'
 const REVIEW_TIMEOUT_MS = 10_000
+const SCAN_TIMEOUT_MS = 25_000
 const ORG = 'labflix'
 const FOREIGN_COMMAND_REFUSAL = 'Este comando não pode ser executado pelo agente revisor.'
 const LEAK_CANARY = 'e2e-token-that-must-not-reach-the-runner'
@@ -112,7 +114,12 @@ async function main(): Promise<void> {
     return path
   }
   const fakeGhBin = writeExecutable('fake-gh', `exec "${process.execPath}" "${FAKE_GH}" "$@"`)
-  writeExecutable('osascript', 'exit 0')
+  const notificationsPath = join(ghDir, 'notifications.log')
+  writeExecutable('osascript', `echo "$*" >> "${notificationsPath}"`)
+  const awaitingNotifications = (pull: number): number =>
+    existsSync(notificationsPath)
+      ? readFileSync(notificationsPath, 'utf8').split('\n').filter((line) => line.includes('aguardando você') && line.includes(`/pull/${pull}`)).length
+      : 0
 
   const baseEnv: Record<string, string> = {}
   for (const [name, value] of Object.entries(process.env)) {
@@ -383,8 +390,33 @@ async function main(): Promise<void> {
     REVIEW_TIMEOUT_MS,
   )
   await watching.stop()
+
+  console.log('6b. a commit pushed after agentlink run is not approved')
+  const releasedHead = headOf(106)
+  const pushedHead = 'b'.repeat(40)
+  addPr(106, { author: 'lucas-gh', baseRefName: 'production', headRefOid: releasedHead })
+  const pushedId = await sendRequest(106)
+  await agentlink('luis', ['inbox'])
+  const pretendWatch = acquireLock(homes.luis)
+  if (pretendWatch === null) throw new AssertionFailure('the watch lock of luis is still held')
+  const releasedEarly = await agentlink('luis', ['run', pushedId], { env: TOKEN_ENV })
+  pretendWatch.release()
+  check('run only releases while another process holds the lock', releasedEarly.code === 0 && releasedEarly.stdout.includes(`Pedido ${pushedId} liberado.`), releasedEarly.stdout + releasedEarly.stderr)
+  addPr(106, { author: 'lucas-gh', baseRefName: 'production', headRefOid: pushedHead })
+  const noticesBefore = awaitingNotifications(106)
+  watching = background('luis', ['watch'], TOKEN_ENV)
+  await waitFor('the watch to withdraw the outdated release', () => (awaitingNotifications(106) > noticesBefore ? true : undefined), REVIEW_TIMEOUT_MS)
+  check('nothing was reviewed for the commit pushed after the release', reviewCalls(106).length === 0, JSON.stringify(reviewCalls(106)))
+  check('the request waits for a new release', (await history('luis')).find((row) => row.id === pushedId)?.state === 'pending')
+  const rereleased = await agentlink('luis', ['run', pushedId], { env: TOKEN_ENV })
+  check('the owner releases the new commit', rereleased.code === 0, rereleased.stdout + rereleased.stderr)
+  const pushedApproval = await waitFor('the review of the re-released commit', () => reviewCalls(106).find((call) => call.event === 'APPROVE'), SCAN_TIMEOUT_MS)
+  check('the approval is bound to the re-released commit', pushedApproval.commit_id === pushedHead, JSON.stringify(pushedApproval))
+  check('only one review was published for that PR', reviewCalls(106).length === 1)
+  await watching.stop()
+
   const runs = runnerRuns()
-  check('every runner run (watch and run) got no GitHub token', runs.length === 3 && runs.every((run) => run.tokens.length === 0), JSON.stringify(runs.map((run) => run.tokens)))
+  check('every runner run (watch and run) got no GitHub token', runs.length === 4 && runs.every((run) => run.tokens.length === 0), JSON.stringify(runs.map((run) => run.tokens)))
 
   console.log('7. relay mailbox is empty')
   const luisKeys = await loadDeviceKeys(createSecretStore({ AGENTLINK_HOME: homes.luis, AGENTLINK_SECRET_STORE: 'file' }))

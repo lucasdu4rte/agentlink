@@ -9,6 +9,7 @@ import { GitHubError, type PullRequestInfo } from './github'
 import { LOCK_HELD_MESSAGE } from './commands/run'
 import { openMessaging, type Messaging } from './inbound'
 import { RelayClient } from './relay-client'
+import { ReviewQueue } from './runner'
 import { AGENT_REVIEW_PREFIX, StartRefusedError, startReview, submitReview } from './review-submit'
 
 const PR_URL = 'https://github.com/labflix/api/pull/42'
@@ -379,14 +380,14 @@ test('decline of a finished or unknown request exits 1 and sends nothing', async
   expect(relay.queued('luis')).toEqual([])
 })
 
-test('run marks a held request as released', async () => {
+test('run marks a held request as released for the current head commit', async () => {
   lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
   const id = await receivedRequest()
   lucas.holdWatchLock()
 
   expect(await lucas.run('run', id)).toBe(0)
 
-  expect((await lucas.deps.store()).get(id)).toMatchObject({ state: 'pending', released: true })
+  expect((await lucas.deps.store()).get(id)).toMatchObject({ state: 'pending', released: true, releasedSha: 'abc' })
   expect(lucas.stdout.join('\n')).toContain(LOCK_HELD_MESSAGE)
   expect(lucas.stdout.join('\n')).not.toContain('watch')
 })
@@ -546,6 +547,110 @@ test.each([
   expect(lucas.notifications).toEqual([])
 })
 
+async function releasedProductionRequest(): Promise<string> {
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+  const id = await receivedRequest()
+  const releaseLock = lucas.holdWatchLock()
+  expect(await lucas.run('run', id)).toBe(0)
+  releaseLock()
+  lucas.notifications.length = 0
+  return id
+}
+
+const AWAITING_YOU = { title: 'agentlink: revisão aguardando você', body: `luis pediu revisão de ${PR_URL}` }
+
+test('commits pushed between run and the start of the review are not reviewed and the owner is asked again', async () => {
+  const id = await releasedProductionRequest()
+  lucas.github.addPr(pullRequest({ baseRefName: 'production', headRefOid: 'pushed-after-release' }))
+  const messaging = await openMessaging(lucas.deps)
+
+  const failure = await startReview(messaging, id).catch((error: unknown) => error)
+
+  expect((failure as StartRefusedError).reason).toBe('not-released')
+  expect(messaging.store.get(id)).toMatchObject({ state: 'pending', released: false, releasedSha: null, attempts: 0 })
+  expect(lucas.notifications).toEqual([AWAITING_YOU])
+  expect(lucas.github.reviews).toEqual([])
+})
+
+test('the queue never runs a request released for an older commit', async () => {
+  const id = await releasedProductionRequest()
+  lucas.github.addPr(pullRequest({ baseRefName: 'production', headRefOid: 'pushed-after-release' }))
+
+  const queue = new ReviewQueue(lucas.deps)
+  queue.enqueue(id)
+  await queue.idle()
+
+  expect(lucas.spawned).toEqual([])
+  expect(lucas.github.reviews).toEqual([])
+  expect((await lucas.deps.store()).get(id)).toMatchObject({ state: 'pending', released: false })
+})
+
+test('commits pushed between the start of the review and the submit are not approved', async () => {
+  const id = await releasedProductionRequest()
+  const messaging = await openMessaging(lucas.deps)
+  await startReview(messaging, id)
+  lucas.github.addPr(pullRequest({ baseRefName: 'production', headRefOid: 'pushed-during-review' }))
+
+  expect(await submitReview(messaging, approve(id))).toEqual({ kind: 'stale' })
+
+  expect(lucas.github.reviews).toEqual([])
+  expect(messaging.store.get(id)).toMatchObject({ state: 'pending', released: false, releasedSha: null, headSha: null })
+  expect(lucas.notifications).toEqual([AWAITING_YOU])
+  const retry = await startReview(messaging, id).catch((error: unknown) => error)
+  expect((retry as StartRefusedError).reason).toBe('not-released')
+})
+
+test('a review interrupted by a crash keeps its release bound to the released commit', async () => {
+  const id = await releasedProductionRequest()
+  const messaging = await openMessaging(lucas.deps)
+  await startReview(messaging, id)
+
+  expect(messaging.store.recoverInterrupted()).toEqual({ requeued: [id], failed: [] })
+  expect(messaging.store.get(id)).toMatchObject({ state: 'pending', released: true, releasedSha: 'abc' })
+
+  lucas.github.addPr(pullRequest({ baseRefName: 'production', headRefOid: 'pushed-during-crash' }))
+  const failure = await startReview(messaging, id).catch((error: unknown) => error)
+  expect((failure as StartRefusedError).reason).toBe('not-released')
+  expect(messaging.store.get(id)).toMatchObject({ released: false, releasedSha: null })
+})
+
+test('after a crash the released commit is still reviewed when the PR did not change', async () => {
+  const id = await releasedProductionRequest()
+  const messaging = await openMessaging(lucas.deps)
+  await startReview(messaging, id)
+  messaging.store.recoverInterrupted()
+
+  expect(await startReview(messaging, id)).toEqual({ prUrl: PR_URL, headSha: 'abc' })
+  expect(await submitReview(messaging, approve(id))).toEqual({ kind: 'submitted', status: 'approved' })
+  expect(lucas.github.reviews.map((review) => review.pr.headRefOid)).toEqual(['abc'])
+})
+
+test('a release recorded without a commit (before the upgrade) is withdrawn and asked again', async () => {
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+  const id = await receivedRequest()
+  const messaging = await openMessaging(lucas.deps)
+  messaging.store.update(id, { released: true, releasedSha: null })
+  lucas.notifications.length = 0
+
+  const failure = await startReview(messaging, id).catch((error: unknown) => error)
+
+  expect((failure as StartRefusedError).reason).toBe('not-released')
+  expect(messaging.store.get(id)).toMatchObject({ state: 'pending', released: false })
+  expect(lucas.notifications).toEqual([AWAITING_YOU])
+})
+
+test('releasing again after new commits binds the release to the new head', async () => {
+  const id = await releasedProductionRequest()
+  lucas.github.addPr(pullRequest({ baseRefName: 'production', headRefOid: 'def' }))
+  const messaging = await openMessaging(lucas.deps)
+  await startReview(messaging, id).catch(() => {})
+  lucas.holdWatchLock()
+
+  expect(await lucas.run('run', id)).toBe(0)
+  expect(await startReview(messaging, id)).toEqual({ prUrl: PR_URL, headSha: 'def' })
+  expect(await submitReview(messaging, approve(id))).toEqual({ kind: 'submitted', status: 'approved' })
+})
+
 test('a stale requeue of a manual request clears the release and asks the owner again', async () => {
   lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
   const id = await receivedRequest()
@@ -558,7 +663,7 @@ test('a stale requeue of a manual request clears the release and asks the owner 
 
   expect(await submitReview(messaging, approve(id))).toEqual({ kind: 'stale' })
 
-  expect(messaging.store.get(id)).toMatchObject({ state: 'pending', headSha: null, released: false })
+  expect(messaging.store.get(id)).toMatchObject({ state: 'pending', headSha: null, released: false, releasedSha: null })
   expect(lucas.notifications).toEqual([{ title: 'agentlink: revisão aguardando você', body: `luis pediu revisão de ${PR_URL}` }])
 })
 
