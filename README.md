@@ -94,7 +94,7 @@ O comando do revisor só fica no arquivo se você o definir. Sem ele, vale o pad
 ### Modos por branch de destino
 
 - `auto`: o `watch` revisa sozinho.
-- `manual`: o pedido fica pendente até o dono rodar `agentlink run <id>` (o `watch` avisa por notificação do sistema).
+- `manual`: o pedido fica pendente até o dono rodar `agentlink run <id>`. O dono recebe a notificação "revisão aguardando você" uma vez a cada espera: quando o pedido chega, quando o PR passa para uma branch `manual` depois de chegar, ou quando commits novos invalidam a liberação.
 - `ignore`: o pedido é recusado e o autor é avisado.
 
 A branch de destino é a chave em `[modes]`; as que não aparecem usam `default`.

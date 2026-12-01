@@ -707,6 +707,69 @@ test('a held request is silent: no "not started" line', async () => {
   expect(lucas.stdout.join('\n')).not.toContain('Revisão não iniciada')
 })
 
+const AWAITING_YOU = { title: 'agentlink: revisão aguardando você', body: `luis pediu revisão de ${PR_URL}` }
+
+test('a request retargeted to a manual branch after arriving asks the owner once, even across restarts', async () => {
+  const id = await receive()
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+  expect(lucas.notifications).toEqual([])
+
+  for (let restart = 0; restart < 3; restart += 1) {
+    const queue = queueWith(() => printing(APPROVE_VERDICT))
+    queue.enqueue(id)
+    await queue.idle()
+  }
+
+  expect(lucas.notifications).toEqual([AWAITING_YOU])
+  expect(lucas.github.reviews).toEqual([])
+  expect(await stored(id)).toMatchObject({ state: 'pending', releaseAsked: true })
+})
+
+test('a held request already announced on arrival is not announced again by the queue', async () => {
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+  const id = await receive()
+  expect(lucas.notifications).toEqual([AWAITING_YOU])
+
+  const queue = queueWith(() => printing(APPROVE_VERDICT))
+  queue.enqueue(id)
+  await queue.idle()
+
+  expect(lucas.notifications).toEqual([AWAITING_YOU])
+})
+
+test('a request released and then outdated by new commits asks the owner again, once', async () => {
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+  const id = await receive()
+  const releaseLock = lucas.holdWatchLock()
+  expect(await lucas.run('run', id)).toBe(0)
+  releaseLock()
+  lucas.github.addPr(pullRequest({ baseRefName: 'production', headRefOid: 'pushed' }))
+  lucas.notifications.length = 0
+
+  for (let restart = 0; restart < 2; restart += 1) {
+    const queue = queueWith(() => printing(APPROVE_VERDICT))
+    queue.enqueue(id)
+    await queue.idle()
+  }
+
+  expect(lucas.notifications).toEqual([AWAITING_YOU])
+})
+
+test('a verdict that finds the PR retargeted to a manual branch asks the owner once and publishes nothing', async () => {
+  const id = await receive()
+  const queue = queueWith(() => {
+    lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+    return printing(APPROVE_VERDICT)
+  })
+
+  queue.enqueue(id)
+  await queue.idle()
+
+  expect(lucas.github.reviews).toEqual([])
+  expect(lucas.notifications).toEqual([AWAITING_YOU])
+  expect(await stored(id)).toMatchObject({ state: 'pending', released: false })
+})
+
 test('a policy refusal is described in Portuguese', async () => {
   const id = await receive()
   lucas.github.addPr(pullRequest({ state: 'CLOSED' }))

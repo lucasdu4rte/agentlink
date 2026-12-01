@@ -28,7 +28,7 @@ export async function run(args: string[], deps: Deps): Promise<number> {
   }
   if (decision.decision !== 'manual') throw new CliError(`O pedido ${id} não está aguardando liberação.`)
 
-  store.update(id, { released: true, releasedSha: pr.headRefOid })
+  store.update(id, { released: true, releasedSha: pr.headRefOid, releaseAsked: false })
   const lock = acquireLock(deps.configDir)
   if (lock === null) {
     deps.stdout(`Pedido ${id} liberado.`)

@@ -94,8 +94,9 @@ function canonicalPrUrl(prUrl: string): string {
   return parsed.canonicalUrl
 }
 
-export function notifyAwaitingRelease(deps: Deps, peer: string, prUrl: string): void {
-  notifyInBackground(deps, 'agentlink: revisão aguardando você', `${peer} pediu revisão de ${prUrl}`)
+export function askForRelease(messaging: Messaging, request: { id: string; peer: string; prUrl: string }): void {
+  if (!messaging.store.markReleaseAsked(request.id)) return
+  notifyInBackground(messaging.deps, 'agentlink: revisão aguardando você', `${request.peer} pediu revisão de ${request.prUrl}`)
 }
 
 function notifyInBackground(deps: Deps, title: string, body: string): void {
@@ -195,7 +196,7 @@ async function handleRequest(messaging: Messaging, envelope: Envelope, request: 
   const inserted = store.insert({ id: envelope.id, direction: 'in', peer: envelope.from, payload, state: 'pending' })
   if (inserted === 'duplicate') return { kind: 'duplicate', id: envelope.id }
   if (decision.decision === 'auto') return { kind: 'queued', id: envelope.id }
-  notifyAwaitingRelease(deps, envelope.from, prUrl)
+  askForRelease(messaging, { id: envelope.id, peer: envelope.from, prUrl })
   return { kind: 'held', id: envelope.id }
 }
 

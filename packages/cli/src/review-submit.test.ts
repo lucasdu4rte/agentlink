@@ -629,7 +629,7 @@ test('a release recorded without a commit (before the upgrade) is withdrawn and 
   lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
   const id = await receivedRequest()
   const messaging = await openMessaging(lucas.deps)
-  messaging.store.update(id, { released: true, releasedSha: null })
+  messaging.store.update(id, { released: true, releasedSha: null, releaseAsked: false })
   lucas.notifications.length = 0
 
   const failure = await startReview(messaging, id).catch((error: unknown) => error)

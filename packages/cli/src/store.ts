@@ -15,6 +15,7 @@ export interface StoredMessage {
   attempts: number
   released: boolean
   releasedSha: string | null
+  releaseAsked: boolean
   headSha: string | null
   error: string | null
   createdAt: string
@@ -22,7 +23,7 @@ export interface StoredMessage {
 }
 
 type NewMessage = Pick<StoredMessage, 'id' | 'direction' | 'peer' | 'payload' | 'state'>
-type MessageChanges = Partial<Pick<StoredMessage, 'state' | 'released' | 'releasedSha' | 'headSha' | 'error'>>
+type MessageChanges = Partial<Pick<StoredMessage, 'state' | 'released' | 'releasedSha' | 'releaseAsked' | 'headSha' | 'error'>>
 interface ListFilter {
   peer?: string
   since?: Date
@@ -39,6 +40,7 @@ interface Row {
   attempts: number
   released: number
   released_sha: string | null
+  release_asked: number
   head_sha: string | null
   error: string | null
   created_at: string
@@ -61,6 +63,7 @@ const SCHEMA = `
     attempts INTEGER NOT NULL DEFAULT 0,
     released INTEGER NOT NULL DEFAULT 0,
     released_sha TEXT,
+    release_asked INTEGER NOT NULL DEFAULT 0,
     head_sha TEXT,
     error TEXT,
     created_at TEXT NOT NULL,
@@ -69,7 +72,10 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS messages_created_at ON messages (created_at);
 `
 
-const ADDED_COLUMNS: ReadonlyArray<{ name: string; definition: string }> = [{ name: 'released_sha', definition: 'TEXT' }]
+const ADDED_COLUMNS: ReadonlyArray<{ name: string; definition: string }> = [
+  { name: 'released_sha', definition: 'TEXT' },
+  { name: 'release_asked', definition: 'INTEGER NOT NULL DEFAULT 0' },
+]
 
 export class MessageStore {
   private readonly db: Database
@@ -160,6 +166,10 @@ export class MessageStore {
       assignments.push('released_sha = ?')
       values.push(changes.releasedSha)
     }
+    if (changes.releaseAsked !== undefined) {
+      assignments.push('release_asked = ?')
+      values.push(changes.releaseAsked ? 1 : 0)
+    }
     if (changes.headSha !== undefined) {
       assignments.push('head_sha = ?')
       values.push(changes.headSha)
@@ -182,6 +192,11 @@ export class MessageStore {
     const result = this.db
       .query('UPDATE messages SET released = 0, released_sha = NULL, updated_at = ? WHERE id = ? AND released = 1 AND released_sha IS ?')
       .run(this.timestamp(), id, releasedSha)
+    return result.changes > 0
+  }
+
+  markReleaseAsked(id: string): boolean {
+    const result = this.db.query('UPDATE messages SET release_asked = 1, updated_at = ? WHERE id = ? AND release_asked = 0').run(this.timestamp(), id)
     return result.changes > 0
   }
 
@@ -280,6 +295,7 @@ export class MessageStore {
       attempts: row.attempts,
       released: row.released === 1,
       releasedSha: row.released_sha,
+      releaseAsked: row.release_asked === 1,
       headSha: row.head_sha,
       error: row.error,
       createdAt: row.created_at,

@@ -54,6 +54,7 @@ test('a stored message reads back with its defaults', () => {
     attempts: 0,
     released: false,
     releasedSha: null,
+    releaseAsked: false,
     headSha: null,
     error: null,
     createdAt: '2026-01-01T00:00:01.000Z',
@@ -121,17 +122,29 @@ test('recoverInterrupted keeps the release and the released commit', () => {
   expect(store.get('01A')).toMatchObject({ state: 'pending', released: true, releasedSha: 'abc' })
 })
 
-test('a database created before released_sha existed gains the column and keeps its rows', () => {
+test('markReleaseAsked succeeds once until the flag is reset', () => {
+  store.insert(incoming('01A'))
+
+  expect(store.markReleaseAsked('01A')).toBe(true)
+  expect(store.markReleaseAsked('01A')).toBe(false)
+  expect(store.get('01A')?.releaseAsked).toBe(true)
+  store.update('01A', { releaseAsked: false })
+  expect(store.markReleaseAsked('01A')).toBe(true)
+  expect(store.markReleaseAsked('missing')).toBe(false)
+})
+
+test('a database created before released_sha and release_asked existed gains both columns and keeps its rows', () => {
   store.insert(incoming('01A'))
   store.update('01A', { released: true })
   store.close()
   const legacy = new Database(dbPath)
   legacy.run('ALTER TABLE messages DROP COLUMN released_sha')
+  legacy.run('ALTER TABLE messages DROP COLUMN release_asked')
   legacy.close()
 
   store = new MessageStore(dbPath, storageKey, tick)
 
-  expect(store.get('01A')).toMatchObject({ payload: request, released: true, releasedSha: null })
+  expect(store.get('01A')).toMatchObject({ payload: request, released: true, releasedSha: null, releaseAsked: false })
   store.update('01A', { releasedSha: 'abc' })
   expect(store.get('01A')?.releasedSha).toBe('abc')
 })

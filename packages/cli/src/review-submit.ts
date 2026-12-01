@@ -1,7 +1,7 @@
 import { SUMMARY_MAX_LENGTH, type ReviewStatus } from '@agentlink/protocol'
 import { CliError } from './errors'
 import { GitHubError, type GitHub, type GitHubErrorCode, type PullRequestInfo } from './github'
-import { isKnownPeer, notifyAwaitingRelease, sendResult, type Messaging } from './inbound'
+import { askForRelease, isKnownPeer, sendResult, type Messaging } from './inbound'
 import { describeReason, evaluateRequest, type PolicyDecision, type RejectReason } from './policy'
 import type { StoredMessage } from './store'
 
@@ -123,15 +123,19 @@ function requeue(messaging: Messaging, id: string, changes: { released?: false; 
   return true
 }
 
+function askOwner(messaging: Messaging, request: IncomingRequest): void {
+  askForRelease(messaging, { id: request.id, peer: request.peer, prUrl: request.payload.body.prUrl })
+}
+
 function requeueAwaitingRelease(messaging: Messaging, request: IncomingRequest): boolean {
   if (!requeue(messaging, request.id, RELEASE_CLEARED)) return false
-  notifyAwaitingRelease(messaging.deps, request.peer, request.payload.body.prUrl)
+  askOwner(messaging, request)
   return true
 }
 
-function withdrawOutdatedRelease(messaging: Messaging, request: IncomingRequest): void {
-  if (!request.released || !messaging.store.clearRelease(request.id, request.releasedSha)) return
-  notifyAwaitingRelease(messaging.deps, request.peer, request.payload.body.prUrl)
+function holdForRelease(messaging: Messaging, request: IncomingRequest): void {
+  if (request.released && !messaging.store.clearRelease(request.id, request.releasedSha)) return
+  askOwner(messaging, request)
 }
 
 export async function startReview(messaging: Messaging, id: string): Promise<{ prUrl: string; headSha: string }> {
@@ -148,7 +152,7 @@ export async function startReview(messaging: Messaging, id: string): Promise<{ p
     throw new StartRefusedError(decision.reason, `Revisão recusada: ${describeReason(decision.reason)}.`)
   }
   if (isMissingRelease(decision, request, pr)) {
-    withdrawOutdatedRelease(messaging, request)
+    holdForRelease(messaging, request)
     throw new StartRefusedError('not-released', `O pedido ${id} exige liberação. Rode \`agentlink run ${id}\`.`)
   }
 
