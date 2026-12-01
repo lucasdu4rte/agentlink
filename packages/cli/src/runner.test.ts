@@ -227,7 +227,7 @@ test('a runner that exceeds the timeout is killed and the request fails', async 
   expect(resultBodies(await openedReplies())).toEqual([{ prUrl: PR_URL, status: 'failed', summary: 'o agente revisor excedeu o tempo limite' }])
 })
 
-test('gh-missing fails that request and the next one still runs', async () => {
+test('gh-missing keeps that request pending without a reply and the next one still runs', async () => {
   lucas.github.addPr(pullRequest({ number: 43 }))
   const first = await receive()
   const second = await receive(SECOND_PR_URL)
@@ -247,10 +247,9 @@ test('gh-missing fails that request and the next one still runs', async () => {
   queue.enqueue(second)
   await queue.idle()
 
-  expect(await stored(first)).toMatchObject({ state: 'failed', error: 'Não foi possível consultar o PR: gh is not installed' })
+  expect(await stored(first)).toMatchObject({ state: 'pending', error: null })
   expect(started).toEqual([second])
-  const [reply] = resultBodies(await openedReplies())
-  expect(reply).toMatchObject({ prUrl: PR_URL, status: 'failed', summary: 'Não foi possível consultar o PR: gh is not installed' })
+  expect(resultBodies(await openedReplies()).map((body) => body.prUrl)).toEqual([SECOND_PR_URL])
 })
 
 test('a spawn error (command not found) fails the request with a readable reason', async () => {

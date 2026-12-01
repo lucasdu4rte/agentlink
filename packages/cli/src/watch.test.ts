@@ -6,12 +6,14 @@ import { FakeTimers } from '../test/fake-timers'
 import { createFakeRelay, type FakeRelay } from '../test/fake-relay'
 import { createDevice, createPairedDevices, type Device, type PairedDevices } from '../test/harness'
 import { LOCK_HELD_MESSAGE } from './commands/run'
+import { watchCommand } from './commands/watch'
+import { GitHubError } from './github'
 import { acquireLock } from './lock'
 import type { PullRequestInfo } from './github'
 import { openMessaging, sendPayload } from './inbound'
 import { startReview, submitReview } from './review-submit'
 import type { RunnerProcess } from './runner'
-import { ALREADY_RUNNING_MESSAGE, REPLACED_MESSAGE, watch } from './watch'
+import { ALREADY_RUNNING_MESSAGE, REPLACED_MESSAGE, STOPPING_MESSAGE, watch } from './watch'
 
 const PR_URL = 'https://github.com/labflix/api/pull/42'
 
@@ -406,4 +408,180 @@ test('run in the foreground exits 1 when the review was not started', async () =
 
   expect(await lucas.run('run', id)).toBe(1)
   expect(lucas.spawned).toEqual([])
+})
+
+function controlGitHub() {
+  const viewPr = lucas.github.viewPr
+  const control = { failure: null as GitHubError | null, calls: 0 }
+  lucas.github.viewPr = async (prUrl) => {
+    control.calls += 1
+    if (control.failure !== null) throw control.failure
+    return viewPr(prUrl)
+  }
+  return control
+}
+
+test('a held request survives a github outage during the scan and can be released and reviewed afterwards', async () => {
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+  const id = await receiveUnprocessed()
+  const github = controlGitHub()
+  github.failure = new GitHubError('failed', 'GitHub CLI failed: network is unreachable')
+  startWatch()
+  await until(() => github.calls === 1, 'the first lookup')
+  await Bun.sleep(20)
+
+  expect((await store()).get(id)).toMatchObject({ state: 'pending', error: null })
+  expect(relay.queued('luis')).toEqual([])
+  expect(lucas.stdout.filter((line) => line.startsWith('GitHub inacessível'))).toHaveLength(1)
+
+  github.failure = null
+  await timers.advance(15_000)
+  await until(() => github.calls === 2, 'the lookup after recovery')
+  await Bun.sleep(20)
+  expect(lucas.spawned).toEqual([])
+
+  expect(await lucas.run('run', id)).toBe(0)
+  await timers.advance(15_000)
+  await until(() => lucas.spawned.length === 1, 'the released request to run')
+  expect(lucas.spawned[0]?.options.env.AGENTLINK_AGENT_REQUEST).toBe(id)
+})
+
+test('an automatic request hit by a transient github failure is retried on a later scan', async () => {
+  const id = await receiveUnprocessed()
+  const github = controlGitHub()
+  github.failure = new GitHubError('gh-unauthenticated', 'GitHub CLI is not authenticated. Run `gh auth login`.')
+  startWatch()
+  await until(() => github.calls === 1, 'the failed lookup')
+  await Bun.sleep(20)
+  expect((await store()).get(id)?.state).toBe('pending')
+  expect(lucas.spawned).toEqual([])
+  expect(relay.queued('luis')).toEqual([])
+
+  github.failure = null
+  await timers.advance(15_000)
+  await until(() => lucas.spawned.length === 1, 'the retried review to start')
+  expect(lucas.spawned[0]?.options.env.AGENTLINK_AGENT_REQUEST).toBe(id)
+})
+
+test('the github outage notice is printed once per watch run, however many scans fail', async () => {
+  await receiveUnprocessed()
+  const github = controlGitHub()
+  github.failure = new GitHubError('gh-missing', 'GitHub CLI (gh) not found')
+  startWatch()
+  await until(() => github.calls === 1, 'the first lookup')
+
+  await timers.advance(15_000)
+  await timers.advance(15_000)
+  await until(() => github.calls === 3, 'the retries')
+  await Bun.sleep(20)
+
+  expect(lucas.stdout.filter((line) => line.startsWith('GitHub inacessível'))).toHaveLength(1)
+})
+
+test('held requests are not looked up again on later scans until released', async () => {
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+  const id = await receiveUnprocessed()
+  const github = controlGitHub()
+  startWatch()
+  await until(() => github.calls === 1, 'the first lookup')
+  await Bun.sleep(20)
+
+  await timers.advance(15_000)
+  await timers.advance(15_000)
+  await Bun.sleep(20)
+  expect(github.calls).toBe(1)
+
+  expect(await lucas.run('run', id)).toBe(0)
+  const callsAfterRelease = github.calls
+  await timers.advance(15_000)
+  await until(() => lucas.spawned.length === 1, 'the released request to run')
+  expect(github.calls).toBeGreaterThan(callsAfterRelease)
+})
+
+test('a pull request that is not found still fails the request and tells the author', async () => {
+  const id = await receiveUnprocessed()
+  const github = controlGitHub()
+  github.failure = new GitHubError('not-found', 'pull request not found or not accessible')
+  startWatch()
+  await until(() => relay.queued('luis').length === 1, 'the failure reply')
+
+  expect((await store()).get(id)?.state).toBe('failed')
+  expect(lucas.spawned).toEqual([])
+})
+
+test('the first stop signal announces the wait and the second one exits at once leaving the request processing', async () => {
+  const kills: (string | undefined)[] = []
+  lucas.deps.spawnRunner = () => {
+    lucas.spawned.push({ command: [], options: { env: {}, cwd: '' } })
+    return { exited: new Promise<number>(() => {}), kill: (signal) => void kills.push(signal) }
+  }
+  const handlers: (() => void)[] = []
+  const signals = {
+    subscribe: (handler: () => void) => {
+      handlers.push(handler)
+      return () => {}
+    },
+  }
+  const done = watchCommand([], lucas.deps, signals)
+  running.push(done)
+  await until(() => relay.openSocketCount('lucas') === 1, 'the connection')
+  await luis.run('send', 'lucas', 'review-request', '--pr', PR_URL)
+  await until(() => lucas.spawned.length === 1, 'the review to start')
+  const [request] = (await store()).list({ direction: 'in' })
+
+  handlers[0]!()
+  await until(() => lucas.stdout.includes(STOPPING_MESSAGE), 'the waiting notice')
+  await Bun.sleep(20)
+  expect(kills).toEqual([])
+
+  handlers[0]!()
+
+  expect(await done).toBe(1)
+  expect(kills).toEqual(['SIGKILL'])
+  expect((await store()).get(request!.id)).toMatchObject({ state: 'processing', error: null })
+  expect(relay.queued('luis')).toEqual([])
+  expect(existsSync(join(lucas.deps.configDir, 'watch.lock'))).toBe(false)
+})
+
+test('a stop that lands during startReview returns the request to pending and spawns nothing', async () => {
+  const id = await receiveUnprocessed()
+  const viewPr = lucas.github.viewPr
+  let lookups = 0
+  let openGate: () => void = () => {}
+  const gate = new Promise<void>((resolve) => {
+    openGate = resolve
+  })
+  lucas.github.viewPr = async (prUrl) => {
+    lookups += 1
+    await gate
+    return viewPr(prUrl)
+  }
+  const done = startWatch()
+  await until(() => lookups === 1, 'startReview to look the PR up')
+
+  controller.abort()
+  openGate()
+  await done
+
+  expect(lucas.spawned).toEqual([])
+  expect((await store()).get(id)).toMatchObject({ state: 'pending', headSha: null })
+})
+
+test('run in the foreground tells the owner when the PR changed and the request awaits a new release', async () => {
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+  const id = await receiveUnprocessed()
+  lucas.deps.spawnRunner = () => {
+    const exited = (async () => {
+      lucas.github.addPr(pullRequest({ baseRefName: 'production', headRefOid: 'def' }))
+      const messaging = await openMessaging(lucas.deps)
+      await submitReview(messaging, { id, event: 'APPROVE', body: 'ok' })
+      return 0
+    })()
+    return { exited, kill: () => {} }
+  }
+
+  expect(await lucas.run('run', id)).toBe(1)
+
+  expect(lucas.stdout).toContain(`O PR recebeu novos commits; rode agentlink run ${id} de novo para liberar esta versão.`)
+  expect((await store()).get(id)).toMatchObject({ state: 'pending', released: false })
 })

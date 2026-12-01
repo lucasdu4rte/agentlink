@@ -9,6 +9,7 @@ import { ReviewQueue } from './runner'
 export const RESCAN_INTERVAL_MS = 15_000
 export const FETCH_RETRY_DELAY_MS = 30_000
 export const ALREADY_RUNNING_MESSAGE = 'já existe um watch rodando'
+export const STOPPING_MESSAGE = 'Encerrando: aguardando a revisão em andamento terminar (Ctrl+C de novo para sair agora).'
 export const REPLACED_MESSAGE = 'outra instância assumiu esta caixa de entrada'
 const INTERRUPTED_SUMMARY = 'revisão interrompida'
 
@@ -16,6 +17,7 @@ export interface WatchOptions {
   timers?: Timers
   rescanIntervalMs?: number
   fetchRetryDelayMs?: number
+  forceStop?: AbortSignal
 }
 
 const systemTimers: Timers = {
@@ -50,7 +52,8 @@ function describeOutcome(messaging: Messaging, outcome: InboundOutcome): string 
 function scanPending(messaging: Messaging, queue: ReviewQueue): void {
   const oldestFirst = messaging.store.list({ direction: 'in', state: 'pending' }).reverse()
   for (const message of oldestFirst) {
-    if (incomingRequest(message) !== null) queue.enqueue(message.id)
+    const request = incomingRequest(message)
+    if (request !== null && !queue.isWaitingForRelease(request)) queue.enqueue(request.id)
   }
 }
 
@@ -59,6 +62,21 @@ async function replyInterrupted(messaging: Messaging, id: string): Promise<void>
     await sendResult(messaging, id, 'failed', INTERRUPTED_SUMMARY)
   } catch (error) {
     messaging.deps.stderr(`Não foi possível avisar o autor sobre o pedido ${id}: ${describeError(error)}`)
+  }
+}
+
+async function finishedOrForced(queue: ReviewQueue, forceStop: AbortSignal | undefined): Promise<boolean> {
+  if (forceStop === undefined) return queue.idle().then(() => false)
+  let onForce: () => void = () => {}
+  const forced = new Promise<true>((resolve) => {
+    onForce = () => resolve(true)
+    if (forceStop.aborted) return onForce()
+    forceStop.addEventListener('abort', onForce, { once: true })
+  })
+  try {
+    return await Promise.race([queue.idle().then(() => false), forced])
+  } finally {
+    forceStop.removeEventListener('abort', onForce)
   }
 }
 
@@ -146,7 +164,11 @@ async function runWatch(messaging: Messaging, signal: AbortSignal, options: Watc
   connection.close()
   timers.clearTimeout(rescanTimer)
   if (retryTimer !== null) timers.clearTimeout(retryTimer)
-  await queue.idle()
+  if (signal.aborted && queue.isRunning()) deps.stdout(STOPPING_MESSAGE)
+  if (await finishedOrForced(queue, options.forceStop)) {
+    queue.killRunning()
+    exitCode = 1
+  }
   deps.stdout('Watch encerrado')
   return exitCode
 }

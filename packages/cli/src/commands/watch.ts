@@ -4,17 +4,31 @@ import { parseCommand, requirePositionals } from './args'
 
 const USAGE = 'Uso: agentlink watch'
 
-export async function watchCommand(args: string[], deps: Deps): Promise<number> {
+export interface StopSignals {
+  subscribe(handler: () => void): () => void
+}
+
+const processSignals: StopSignals = {
+  subscribe(handler) {
+    process.on('SIGINT', handler)
+    process.on('SIGTERM', handler)
+    return () => {
+      process.off('SIGINT', handler)
+      process.off('SIGTERM', handler)
+    }
+  },
+}
+
+export async function watchCommand(args: string[], deps: Deps, signals: StopSignals = processSignals): Promise<number> {
   const { positionals } = parseCommand(args, {}, USAGE)
   requirePositionals(positionals, 0, USAGE)
-  const controller = new AbortController()
-  const abort = () => controller.abort()
-  process.on('SIGINT', abort)
-  process.on('SIGTERM', abort)
+  const stop = new AbortController()
+  const forceStop = new AbortController()
+  const onSignal = () => (stop.signal.aborted ? forceStop.abort() : stop.abort())
+  const unsubscribe = signals.subscribe(onSignal)
   try {
-    return await watch(deps, controller.signal)
+    return await watch(deps, stop.signal, { forceStop: forceStop.signal })
   } finally {
-    process.off('SIGINT', abort)
-    process.off('SIGTERM', abort)
+    unsubscribe()
   }
 }

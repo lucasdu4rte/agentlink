@@ -1,6 +1,6 @@
 import { SUMMARY_MAX_LENGTH, type ReviewStatus } from '@agentlink/protocol'
 import { CliError } from './errors'
-import { GitHubError, type GitHub, type PullRequestInfo } from './github'
+import { GitHubError, type GitHub, type GitHubErrorCode, type PullRequestInfo } from './github'
 import { isKnownPeer, notifyAwaitingRelease, sendResult, type Messaging } from './inbound'
 import { describeReason, evaluateRequest, type PolicyDecision, type RejectReason } from './policy'
 import type { StoredMessage } from './store'
@@ -17,7 +17,7 @@ export type SubmitOutcome =
   | { kind: 'stale' }
   | { kind: 'refused'; reason: RefusalReason }
 
-export type StartRefusal = RejectReason | 'unknown-request' | 'not-pending' | 'not-released'
+export type StartRefusal = RejectReason | 'unknown-request' | 'not-pending' | 'not-released' | 'github-unavailable'
 
 export class StartRefusedError extends CliError {
   constructor(
@@ -43,6 +43,7 @@ const START_REFUSAL_TEXTS: Record<LocalStartRefusal, string> = {
   'unknown-request': 'pedido não encontrado',
   'not-pending': 'o pedido não está pendente',
   'not-released': 'aguardando liberação',
+  'github-unavailable': 'GitHub indisponível',
 }
 
 const isLocalStartRefusal = (reason: StartRefusal): reason is LocalStartRefusal => Object.hasOwn(START_REFUSAL_TEXTS, reason)
@@ -66,6 +67,20 @@ export async function fetchPullRequest(github: GitHub, prUrl: string): Promise<P
   } catch (error) {
     if (!(error instanceof GitHubError)) throw error
     throw new CliError(`Não foi possível consultar o PR: ${error.message}`)
+  }
+}
+
+const TRANSIENT_GITHUB_CODES: readonly GitHubErrorCode[] = ['gh-missing', 'gh-unauthenticated', 'failed']
+
+async function fetchPullRequestForStart(github: GitHub, prUrl: string): Promise<PullRequestInfo> {
+  try {
+    return await github.viewPr(prUrl)
+  } catch (error) {
+    if (error instanceof GitHubError && TRANSIENT_GITHUB_CODES.includes(error.code)) {
+      throw new StartRefusedError('github-unavailable', `Não foi possível consultar o PR: ${error.message}`)
+    }
+    if (error instanceof GitHubError) throw new CliError(`Não foi possível consultar o PR: ${error.message}`)
+    throw error
   }
 }
 
@@ -115,7 +130,7 @@ export async function startReview(messaging: Messaging, id: string): Promise<{ p
   if (request.state !== 'pending') throw new StartRefusedError('not-pending', `O pedido ${id} não está pendente (estado: ${request.state}).`)
 
   const { prUrl } = request.payload.body
-  const pr = await fetchPullRequest(deps.github, prUrl)
+  const pr = await fetchPullRequestForStart(deps.github, prUrl)
   const decision = evaluateRequest({ config: session.config, peer: request.peer, pr })
   if (decision.decision === 'reject') {
     await rejectReview(messaging, id, decision.reason)

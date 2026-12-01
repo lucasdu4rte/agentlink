@@ -143,6 +143,9 @@ export class ReviewQueue {
   private readonly tracked = new Set<string>()
   private draining: Promise<void> | null = null
   private stopped = false
+  private current: RunnerProcess | null = null
+  private readonly awaitingRelease = new Set<string>()
+  private githubWarningShown = false
   private readonly spawn: Spawn
   private readonly timeoutMs: number
   private readonly killGraceMs: number
@@ -163,6 +166,21 @@ export class ReviewQueue {
     this.tracked.add(id)
     this.waiting.push(id)
     this.draining ??= this.drain()
+  }
+
+  isRunning(): boolean {
+    return this.current !== null
+  }
+
+  killRunning(): void {
+    this.current?.kill('SIGKILL')
+  }
+
+  isWaitingForRelease(request: { id: string; released: boolean }): boolean {
+    if (!this.awaitingRelease.has(request.id)) return false
+    if (!request.released) return true
+    this.awaitingRelease.delete(request.id)
+    return false
   }
 
   stop(): void {
@@ -205,15 +223,43 @@ export class ReviewQueue {
 
   private async start(messaging: Messaging, id: string): Promise<string | null> {
     try {
-      return (await startReview(messaging, id)).prUrl
+      const { prUrl } = await startReview(messaging, id)
+      if (!this.stopped) return prUrl
+      this.returnToPending(messaging, id)
+      return null
     } catch (error) {
       if (error instanceof StartRefusedError) {
-        if (error.reason !== 'not-released') this.deps.stdout(`Revisão não iniciada: ${id} (${describeStartRefusal(error.reason)})`)
+        this.reportRefusal(id, error)
         return null
       }
       await this.failUnstarted(messaging, id, describeError(error))
       return null
     }
+  }
+
+  private returnToPending(messaging: Messaging, id: string): void {
+    const { store } = messaging
+    if (!store.transition(id, 'processing', 'pending')) return
+    store.update(id, { headSha: null })
+    this.deps.stdout(`Revisão adiada: ${id} (continua na fila)`)
+  }
+
+  private reportRefusal(id: string, error: StartRefusedError): void {
+    if (error.reason === 'not-released') {
+      this.awaitingRelease.add(id)
+      return
+    }
+    if (error.reason === 'github-unavailable') {
+      this.warnGitHubUnavailable()
+      return
+    }
+    this.deps.stdout(`Revisão não iniciada: ${id} (${describeStartRefusal(error.reason)})`)
+  }
+
+  private warnGitHubUnavailable(): void {
+    if (this.githubWarningShown) return
+    this.githubWarningShown = true
+    this.deps.stdout('GitHub inacessível no momento; as revisões pendentes serão tentadas de novo.')
   }
 
   private async failUnstarted(messaging: Messaging, id: string, reason: string): Promise<void> {
@@ -248,6 +294,7 @@ export class ReviewQueue {
 
   private async runWithTimeout(id: string, command: string[], options: SpawnOptions): Promise<RunResult> {
     const child = this.spawn(command, options)
+    this.current = child
     const stderr = child.stderr === undefined ? null : collectStderrTail(child.stderr)
     let timer: ReturnType<typeof setTimeout> | undefined
     const expired = new Promise<'timeout'>((resolve) => {
@@ -260,6 +307,7 @@ export class ReviewQueue {
       return { kind: 'timeout' }
     } finally {
       clearTimeout(timer)
+      this.current = null
       if (stderr !== null) await this.keepStderr(id, stderr)
     }
   }

@@ -43,5 +43,8 @@ export async function run(args: string[], deps: Deps): Promise<number> {
   } finally {
     lock.release()
   }
-  return incomingRequest(store.get(id))?.state === 'done' ? 0 : 1
+  const finished = incomingRequest(store.get(id))
+  if (finished?.state === 'done') return 0
+  if (finished?.state === 'pending' && !finished.released) deps.stdout(`O PR recebeu novos commits; rode agentlink run ${id} de novo para liberar esta versão.`)
+  return 1
 }
