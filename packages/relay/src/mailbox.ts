@@ -54,8 +54,49 @@ function codesMatch(provided: string, expected: string): boolean {
   return providedBytes.length === expectedBytes.length && crypto.subtle.timingSafeEqual(providedBytes, expectedBytes)
 }
 
+const REPLACED_CLOSE_CODE = 4000
+const REPLACED_CLOSE_REASON = 'replaced'
+const NORMAL_CLOSE_CODE = 1000
+
+function sendMessageFrame(socket: WebSocket, envelope: Envelope): void {
+  socket.send(JSON.stringify({ type: 'message', envelope }))
+}
+
+function ackedId(frame: string): string | null {
+  try {
+    const parsed = JSON.parse(frame) as { type?: unknown; id?: unknown } | null
+    return parsed?.type === 'ack' && typeof parsed.id === 'string' ? parsed.id : null
+  } catch {
+    return null
+  }
+}
+
 export class Mailbox extends DurableObject<Env> {
   private messagesTableReady = false
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env)
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
+  }
+
+  override async fetch(_request: Request): Promise<Response> {
+    for (const previous of this.ctx.getWebSockets()) previous.close(REPLACED_CLOSE_CODE, REPLACED_CLOSE_REASON)
+    const { 0: client, 1: server } = new WebSocketPair()
+    this.ctx.acceptWebSocket(server)
+    for (const envelope of this.listMessages()) sendMessageFrame(server, envelope)
+    return new Response(null, { status: 101, webSocket: client })
+  }
+
+  override webSocketMessage(_socket: WebSocket, message: string | ArrayBuffer): void {
+    if (typeof message !== 'string') return
+    const id = ackedId(message)
+    if (id !== null) this.ackMessage(id)
+  }
+
+  override webSocketClose(socket: WebSocket, code: number): void {
+    const echoable = code >= NORMAL_CLOSE_CODE && code !== 1005 && code !== 1006 && code !== 1015
+    socket.close(echoable ? code : NORMAL_CLOSE_CODE)
+  }
 
   register(identity: PublicIdentity): 'created' | 'taken' {
     if (this.getIdentity()) return 'taken'
@@ -132,6 +173,7 @@ export class Mailbox extends DurableObject<Env> {
     if (this.pendingCount() >= MAX_PENDING) return 'full'
     sql.exec('INSERT INTO messages (id, sender, envelope, received_at) VALUES (?, ?, ?, ?)', envelope.id, sender, JSON.stringify(envelope), Date.now())
     await this.scheduleExpiry()
+    for (const socket of this.ctx.getWebSockets()) sendMessageFrame(socket, envelope)
     return 'queued'
   }
 

@@ -3,6 +3,8 @@ import { deleteMailbox, readMailbox, registerMailbox } from './routes/mailboxes'
 import { ackMessage, enqueueMessage, listMessages } from './routes/messages'
 import { addPeer, createPairingCode, listPeers, redeemPairingCode, removePeer } from './routes/pairing'
 
+import { openSocket } from './routes/socket'
+
 export { Mailbox } from './mailbox'
 
 const MAILBOX_COLLECTION = '/v1/mailboxes'
@@ -40,6 +42,8 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (subpath === 'pairing') return method === 'POST' ? createPairingCode(request, env, handle) : failure('method-not-allowed', 405)
   if (subpath === 'pairing/redeem') return method === 'POST' ? redeemPairingCode(request, env, handle) : failure('method-not-allowed', 405)
   if (subpath === 'peers') return method === 'GET' ? listPeers(request, env, handle) : failure('method-not-allowed', 405)
+
+  if (subpath === 'ws') return method === 'GET' ? openSocket(request, env, handle) : failure('method-not-allowed', 405)
 
   if (subpath === 'messages') {
     if (method === 'POST') return enqueueMessage(request, env, handle)
