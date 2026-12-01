@@ -8,6 +8,7 @@ import { RelayClient } from '../src/relay-client'
 import { loadOrCreateStorageKey, type SecretStore } from '../src/secrets'
 import { MessageStore } from '../src/store'
 import { INVITE_SECRET, type FakeRelay } from './fake-relay'
+import { createFakeGitHub, type FakeGitHub } from './fake-github'
 
 export const RELAY_URL = 'https://relay.test'
 
@@ -31,6 +32,7 @@ export interface Prompt {
 
 export interface Device {
   deps: Deps
+  github: FakeGitHub
   stdout: string[]
   stderr: string[]
   prompts: Prompt[]
@@ -54,6 +56,7 @@ export function createDevice(fake: FakeRelay, options: DeviceOptions = {}): Devi
   const stderr: string[] = []
   const prompts: Prompt[] = []
   const answers = [...(options.answers ?? [])]
+  const github = createFakeGitHub()
   let store: MessageStore | null = null
 
   const deps: Deps = {
@@ -61,6 +64,7 @@ export function createDevice(fake: FakeRelay, options: DeviceOptions = {}): Devi
     env: { AGENTLINK_INVITE: INVITE_SECRET, ...options.env },
     config: { load: () => loadConfig(configDir), save: (config) => saveConfig(configDir, config) },
     secrets,
+    github,
     keys: keyAccessFor(secrets),
     store: async () => {
       store ??= new MessageStore(join(configDir, 'messages.db'), await loadOrCreateStorageKey(secrets), fake.now)
@@ -82,6 +86,7 @@ export function createDevice(fake: FakeRelay, options: DeviceOptions = {}): Devi
 
   return {
     deps,
+    github,
     stdout,
     stderr,
     prompts,

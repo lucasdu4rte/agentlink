@@ -1,5 +1,6 @@
 import type { DeviceKeys } from '@agentlink/protocol'
 import type { Config } from './config'
+import type { GitHub } from './github'
 import { loadDeviceKeys, saveDeviceKeys, type SecretStore } from './secrets'
 import type { MessageStore } from './store'
 import type { RelayClient } from './relay-client'
@@ -23,6 +24,7 @@ export interface Deps {
   env: NodeJS.ProcessEnv
   config: ConfigAccess
   secrets: SecretStore
+  github: GitHub
   keys: KeyAccess
   store(): Promise<MessageStore>
   relay(relayUrl: string, handle: string, keys: DeviceKeys): RelayClient

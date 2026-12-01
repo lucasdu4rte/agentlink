@@ -6,6 +6,7 @@ import { unpair } from './commands/unpair'
 import { loadConfig, saveConfig } from './config'
 import { keyAccessFor, type Deps } from './deps'
 import { CliError, describeRelayError } from './errors'
+import { createGitHub, type GitHub } from './github'
 import { dataDir } from './paths'
 import { promptUser } from './prompt'
 import { RelayClient, RelayError } from './relay-client'
@@ -25,6 +26,16 @@ type Command = (args: string[], deps: Deps) => Promise<void>
 
 const COMMANDS: Record<string, Command> = { init, pair, unpair, status }
 
+function lazyGitHub(create: () => GitHub): GitHub {
+  let instance: GitHub | null = null
+  const current = () => (instance ??= create())
+  return {
+    viewPr: (prUrl) => current().viewPr(prUrl),
+    submitReview: (input) => current().submitReview(input),
+    token: () => current().token(),
+  }
+}
+
 function createDeps(env: NodeJS.ProcessEnv): { deps: Deps; dispose(): void } {
   const configDir = dataDir(env)
   const secrets = createSecretStore(env)
@@ -34,6 +45,7 @@ function createDeps(env: NodeJS.ProcessEnv): { deps: Deps; dispose(): void } {
     env,
     config: { load: () => loadConfig(configDir), save: (config) => saveConfig(configDir, config) },
     secrets,
+    github: lazyGitHub(() => createGitHub({ ghUser: loadConfig(configDir).github.ghUser })),
     keys: keyAccessFor(secrets),
     store: async () => {
       store ??= new MessageStore(join(configDir, 'messages.db'), await loadOrCreateStorageKey(secrets))
