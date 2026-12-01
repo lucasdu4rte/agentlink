@@ -4,3 +4,4 @@ dist/
 .superpowers/
 .dev.vars
 *.log
+worker-configuration.d.ts

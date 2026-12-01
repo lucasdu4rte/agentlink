@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "agentlink-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-30",
+  "durable_objects": {
+    "bindings": [{ "name": "MAILBOX", "class_name": "Mailbox" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Mailbox"] }],
+  "secrets": { "required": ["INVITE_SECRET", "ADMIN_SECRET"] }
+}
