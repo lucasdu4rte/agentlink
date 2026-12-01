@@ -106,6 +106,14 @@ test('openEnvelope rejects separators in id, from or to as bad-signature', () =>
   }
 })
 
+test('openEnvelope treats non-string header fields as bad-signature and never throws', () => {
+  const original = seal()
+  for (const field of ['id', 'from', 'to'] as const) {
+    const malformed = { ...original, [field]: 42 } as unknown as Envelope
+    expect(open(malformed)).toEqual({ ok: false, reason: 'bad-signature' })
+  }
+})
+
 test('an envelope whose from differs from the sender handle is bad-signature', () => {
   const impersonated = resign({ ...seal(), from: 'mallory' }, alice.signSecret)
   expect(open(impersonated)).toEqual({ ok: false, reason: 'bad-signature' })

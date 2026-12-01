@@ -1,37 +1,12 @@
-import { exports } from 'cloudflare:workers'
-import { afterEach, describe, expect, test } from 'vitest'
-import { generateDeviceKeys, signRequest, toPublicIdentity, type DeviceKeys } from '@agentlink/protocol'
-
-const INVITE = 'test-invite-secret'
-const ADMIN = 'test-admin-secret'
-
-const relay = (path: string, init: RequestInit = {}) => exports.default.fetch(new Request(`https://relay.test${path}`, init))
-
-function register(handle: string, keys: DeviceKeys, invite: string | null = INVITE) {
-  return relay('/v1/mailboxes', {
-    method: 'POST',
-    headers: invite === null ? {} : { 'x-agentlink-invite': invite },
-    body: JSON.stringify(toPublicIdentity(handle, keys)),
-  })
-}
-
-function signedGet(path: string, handle: string, keys: DeviceKeys, now = new Date()) {
-  const headers = signRequest({ method: 'GET', path, body: '', handle, keys, now })
-  return relay(path, { headers: { ...headers } })
-}
-
-async function registered(handle: string) {
-  const keys = generateDeviceKeys()
-  expect((await register(handle, keys)).status).toBe(201)
-  return keys
-}
+import { describe, expect, test, vi } from 'vitest'
+import { env } from 'cloudflare:workers'
+import { runInDurableObject } from 'cloudflare:test'
+import { generateDeviceKeys, signRequest, toPublicIdentity } from '@agentlink/protocol'
+import worker from '../src/index'
+import { ADMIN, INVITE, relay, signedGet, useMailboxes } from './helpers'
 
 describe('mailbox registration and auth', () => {
-  afterEach(async () => {
-    for (const handle of ['alice', 'bob']) {
-      await relay(`/v1/mailboxes/${handle}`, { method: 'DELETE', headers: { 'x-agentlink-admin': ADMIN } })
-    }
-  })
+  const { register, registered } = useMailboxes()
 
   test('registers a mailbox with the invite secret', async () => {
     const response = await register('alice', generateDeviceKeys())
@@ -171,5 +146,39 @@ describe('mailbox registration and auth', () => {
     const wrongMethod = await relay('/v1/mailboxes', { method: 'GET' })
     expect(wrongMethod.status).toBe(405)
     expect(await wrongMethod.json()).toEqual({ error: 'method-not-allowed' })
+  })
+
+  test('a signed-looking request for an unregistered handle writes nothing to its Durable Object', async () => {
+    const response = await relay('/v1/mailboxes/ghost', {
+      headers: { ...signRequest({ method: 'GET', path: '/v1/mailboxes/ghost', body: '', handle: 'ghost', keys: generateDeviceKeys() }) },
+    })
+    expect(response.status).toBe(401)
+
+    const stub = env.MAILBOX.get(env.MAILBOX.idFromName('ghost'))
+    const tables = await runInDurableObject(stub, (_instance, state) => state.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table'").toArray())
+    expect(tables.filter((table) => !String(table.name).startsWith('_cf_'))).toEqual([])
+  })
+
+  test('an empty or missing configured secret never matches', async () => {
+    const unconfigured = { ...env, INVITE_SECRET: '', ADMIN_SECRET: undefined as unknown as string }
+    const body = JSON.stringify(toPublicIdentity('alice', generateDeviceKeys()))
+
+    const invite = await worker.fetch(new Request('https://relay.test/v1/mailboxes', { method: 'POST', headers: { 'x-agentlink-invite': '' }, body }), unconfigured)
+    expect(invite.status).toBe(401)
+
+    const admin = await worker.fetch(new Request('https://relay.test/v1/mailboxes/alice', { method: 'DELETE', headers: { 'x-agentlink-admin': '' } }), unconfigured)
+    expect(admin.status).toBe(401)
+  })
+
+  test('an unexpected failure answers 500 internal without leaking details', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const broken = { ...env, MAILBOX: undefined as unknown as Env['MAILBOX'] }
+    const body = JSON.stringify(toPublicIdentity('alice', generateDeviceKeys()))
+
+    const response = await worker.fetch(new Request('https://relay.test/v1/mailboxes', { method: 'POST', headers: { 'x-agentlink-invite': INVITE }, body }), broken)
+    expect(response.status).toBe(500)
+    expect(await response.json()).toEqual({ error: 'internal' })
+    expect(consoleError).toHaveBeenCalledOnce()
+    consoleError.mockRestore()
   })
 })

@@ -8,13 +8,9 @@ interface IdentityRow extends Record<string, SqlStorageValue> {
 }
 
 export class Mailbox extends DurableObject<Env> {
-  constructor(ctx: DurableObjectState, env: Env) {
-    super(ctx, env)
-    this.createSchema()
-  }
-
   register(identity: PublicIdentity): 'created' | 'taken' {
     if (this.getIdentity()) return 'taken'
+    this.createSchema()
     this.ctx.storage.sql.exec(
       'INSERT INTO identity (id, handle, sign_public, box_public) VALUES (1, ?, ?, ?)',
       identity.handle,
@@ -25,6 +21,7 @@ export class Mailbox extends DurableObject<Env> {
   }
 
   getIdentity(): PublicIdentity | null {
+    if (!this.hasSchema()) return null
     const row = this.ctx.storage.sql.exec<IdentityRow>('SELECT handle, sign_public, box_public FROM identity WHERE id = 1').toArray()[0]
     if (!row) return null
     return { handle: row.handle, signPublic: row.sign_public, boxPublic: row.box_public }
@@ -37,8 +34,11 @@ export class Mailbox extends DurableObject<Env> {
   async destroy(): Promise<boolean> {
     const existed = this.getIdentity() !== null
     await this.ctx.storage.deleteAll()
-    this.createSchema()
     return existed
+  }
+
+  private hasSchema(): boolean {
+    return this.ctx.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'identity'").toArray().length > 0
   }
 
   private createSchema(): void {

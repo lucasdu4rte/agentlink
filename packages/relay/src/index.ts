@@ -50,6 +50,15 @@ async function route(request: Request, env: Env): Promise<Response> {
   return failure('method-not-allowed', 405)
 }
 
+async function fetch(request: Request, env: Env): Promise<Response> {
+  try {
+    return await route(request, env)
+  } catch (error) {
+    console.error(JSON.stringify({ event: 'relay.unhandled-error', message: error instanceof Error ? error.message : String(error) }))
+    return failure('internal', 500)
+  }
+}
+
 export default {
-  fetch: route,
+  fetch,
 } satisfies ExportedHandler<Env>

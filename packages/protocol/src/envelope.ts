@@ -30,7 +30,7 @@ const NONCE_BYTES = 24
 const BOX_KEY_BYTES = 32
 
 function hasSeparator(envelope: Pick<Envelope, 'id' | 'from' | 'to'>): boolean {
-  return [envelope.id, envelope.from, envelope.to].some((field) => field.includes(FIELD_SEPARATOR))
+  return [envelope.id, envelope.from, envelope.to].some((field) => typeof field !== 'string' || field.includes(FIELD_SEPARATOR))
 }
 
 function boxKey(secret: Uint8Array, peerPublic: Uint8Array, nonce: Uint8Array): Uint8Array {

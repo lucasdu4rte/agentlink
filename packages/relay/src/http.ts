@@ -18,6 +18,7 @@ export type ErrorCode =
   | 'forbidden'
   | 'not-found'
   | 'method-not-allowed'
+  | 'internal'
 
 export function json(body: unknown, status = 200): Response {
   return Response.json(body, { status })
@@ -39,8 +40,8 @@ async function digest(text: string): Promise<ArrayBuffer> {
   return crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
 }
 
-export async function secretMatches(provided: string | null, expected: string): Promise<boolean> {
-  if (provided === null) return false
+export async function secretMatches(provided: string | null, expected: string | undefined): Promise<boolean> {
+  if (provided === null || !expected) return false
   const [providedDigest, expectedDigest] = await Promise.all([digest(provided), digest(expected)])
   return crypto.subtle.timingSafeEqual(providedDigest, expectedDigest)
 }
