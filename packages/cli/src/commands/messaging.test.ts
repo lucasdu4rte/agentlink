@@ -209,3 +209,21 @@ test('ack marks a stored message as done', async () => {
 
   expect((await luis.deps.store()).get(envelope!.id)?.state).toBe('done')
 })
+
+test('history --json carries the status and summary of a review result and the error of a failed request', async () => {
+  await luis.run('send', 'lucas', 'review-result', '--pr', PR_URL, '--status', 'approved', '--summary', 'looks good')
+  await lucas.run('inbox')
+  luis.github.addPr({ owner: 'labflix', repo: 'api', number: 42, author: 'someone-else', state: 'OPEN', baseRefName: 'dev', headRefOid: 'abc', checks: 'none' })
+  await lucas.run('send', 'luis', 'review-request', '--pr', PR_URL)
+  await luis.run('inbox')
+  lucas.stdout.length = 0
+  luis.stdout.length = 0
+
+  expect(await lucas.run('history', '--json')).toBe(0)
+  expect(await luis.run('history', '--json')).toBe(0)
+
+  const received = JSON.parse(lucas.stdout.join('\n')) as { type: string; status?: string; summary?: string }[]
+  expect(received.find((row) => row.type === 'review-result')).toMatchObject({ status: 'approved', summary: 'looks good' })
+  const failed = JSON.parse(luis.stdout.join('\n')) as { state: string; error?: string }[]
+  expect(failed.find((row) => row.state === 'failed')?.error).toBe('autor do PR não é o par que enviou')
+})

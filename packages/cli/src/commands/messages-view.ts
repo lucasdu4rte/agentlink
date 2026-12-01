@@ -8,6 +8,9 @@ export interface MessageView {
   prUrl: string | null
   state: string
   createdAt: string
+  status?: string
+  summary?: string
+  error?: string
 }
 
 export function toView(message: StoredMessage): MessageView {
@@ -19,10 +22,13 @@ export function toView(message: StoredMessage): MessageView {
     prUrl: message.payload?.body.prUrl ?? null,
     state: message.state,
     createdAt: message.createdAt,
+    ...(message.payload?.type === 'review-result' ? { status: message.payload.body.status, summary: message.payload.body.summary } : {}),
+    ...(message.error === null ? {} : { error: message.error }),
   }
 }
 
 export function formatView(view: MessageView): string {
   const arrow = view.direction === 'in' ? '<-' : '->'
-  return [view.createdAt, view.id, `${arrow} ${view.peer}`, view.type, view.state, view.prUrl ?? ''].join('  ').trimEnd()
+  const detail = view.status === undefined ? view.error : `${view.status}: ${view.summary}`
+  return [view.createdAt, view.id, `${arrow} ${view.peer}`, view.type, view.state, view.prUrl ?? '', detail ?? ''].join('  ').trimEnd()
 }
