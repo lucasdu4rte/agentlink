@@ -6,7 +6,7 @@ import { randomBytes } from '@noble/hashes/utils.js'
 import { base64urlDecode, base64urlEncode, utf8Decode, utf8Encode } from './encoding'
 import type { DeviceKeys, PublicIdentity } from './keys'
 import { parsePayload, type Payload } from './payload'
-import { ulid } from './ulid'
+import { isMessageId, ulid } from './ulid'
 
 export interface Envelope {
   id: string
@@ -111,7 +111,7 @@ function parseJson(text: string): unknown {
 
 export function openEnvelope(input: { envelope: Envelope; recipientKeys: DeviceKeys; sender: PublicIdentity }): OpenResult {
   const { envelope, recipientKeys, sender } = input
-  if (hasSeparator(envelope) || envelope.from !== sender.handle) return { ok: false, reason: 'bad-signature' }
+  if (hasSeparator(envelope) || !isMessageId(envelope.id) || envelope.from !== sender.handle) return { ok: false, reason: 'bad-signature' }
   if (!signatureMatches(envelope, sender.signPublic)) return { ok: false, reason: 'bad-signature' }
 
   const plaintext = decrypt(envelope, recipientKeys, sender)
@@ -126,5 +126,5 @@ export function isEnvelope(value: unknown): value is Envelope {
   const record = value as Record<string, unknown>
   const keys = Object.keys(record)
   if (keys.length !== ENVELOPE_FIELDS.length) return false
-  return ENVELOPE_FIELDS.every((field) => typeof record[field] === 'string')
+  return ENVELOPE_FIELDS.every((field) => typeof record[field] === 'string') && isMessageId(record.id)
 }

@@ -4,6 +4,9 @@ import { runInDurableObject } from 'cloudflare:test'
 import { signRequest, type DeviceKeys, type Envelope } from '@agentlink/protocol'
 import { relay, signed, useMailboxes } from './helpers'
 
+const M1 = '01JTEST0000000000000000001'
+const M2 = '01JTEST0000000000000000002'
+
 interface Party {
   handle: string
   keys: DeviceKeys
@@ -97,7 +100,7 @@ describe('websocket delivery', () => {
   test('pending messages are delivered right after connecting, in order', () =>
     finish(async () => {
       const [alice, bob] = await pairedPair()
-      const [first, second] = [envelope('bob', 'alice', 'm1'), envelope('bob', 'alice', 'm2')]
+      const [first, second] = [envelope('bob', 'alice', M1), envelope('bob', 'alice', M2)]
       await post(bob, alice, first)
       await post(bob, alice, second)
 
@@ -111,7 +114,7 @@ describe('websocket delivery', () => {
     finish(async () => {
       const [alice, bob] = await pairedPair()
       const connection = await connect(alice)
-      const message = envelope('bob', 'alice', 'm1')
+      const message = envelope('bob', 'alice', M1)
 
       expect((await post(bob, alice, message)).status).toBe(202)
 
@@ -121,14 +124,14 @@ describe('websocket delivery', () => {
   test('an ack frame removes the message from the queue', () =>
     finish(async () => {
       const [alice, bob] = await pairedPair()
-      await post(bob, alice, envelope('bob', 'alice', 'm1'))
-      const keep = envelope('bob', 'alice', 'm2')
+      await post(bob, alice, envelope('bob', 'alice', M1))
+      const keep = envelope('bob', 'alice', M2)
       await post(bob, alice, keep)
       const connection = await connect(alice)
       await connection.next()
       await connection.next()
 
-      connection.socket.send(JSON.stringify({ type: 'ack', id: 'm1' }))
+      connection.socket.send(JSON.stringify({ type: 'ack', id: M1 }))
       connection.socket.send('ping')
       expect(await connection.next()).toBe('pong')
 
@@ -138,7 +141,7 @@ describe('websocket delivery', () => {
   test('an ack frame for an unknown id is ignored', () =>
     finish(async () => {
       const [alice, bob] = await pairedPair()
-      const message = envelope('bob', 'alice', 'm1')
+      const message = envelope('bob', 'alice', M1)
       await post(bob, alice, message)
       const connection = await connect(alice)
       await connection.next()
@@ -153,7 +156,7 @@ describe('websocket delivery', () => {
   test('an unacked message is delivered again on the next connection', () =>
     finish(async () => {
       const [alice, bob] = await pairedPair()
-      const message = envelope('bob', 'alice', 'm1')
+      const message = envelope('bob', 'alice', M1)
       await post(bob, alice, message)
       const first = await connect(alice)
       expect(JSON.parse(await first.next())).toEqual(frame(message))
@@ -183,7 +186,7 @@ describe('websocket delivery', () => {
 
       expect(await first.closed).toEqual({ code: 4000, reason: 'replaced' })
 
-      const message = envelope('bob', 'alice', 'm1')
+      const message = envelope('bob', 'alice', M1)
       await post(bob, alice, message)
       expect(JSON.parse(await second.next())).toEqual(frame(message))
     }))
@@ -194,7 +197,7 @@ describe('websocket delivery', () => {
       await connect(alice)
       const second = await connect(alice)
 
-      const message = envelope('bob', 'alice', 'm1')
+      const message = envelope('bob', 'alice', M1)
       expect((await post(bob, alice, message)).status).toBe(202)
 
       expect(JSON.parse(await second.next())).toEqual(frame(message))
@@ -212,15 +215,15 @@ describe('websocket delivery', () => {
         const original = state.getWebSockets.bind(state)
         state.getWebSockets = () => [dying as unknown as WebSocket, ...original()]
         try {
-          return await mailbox.enqueue(envelope('bob', 'alice', 'm1'), 'bob')
+          return await mailbox.enqueue(envelope('bob', 'alice', M1), 'bob')
         } finally {
           state.getWebSockets = original
         }
       })
 
       expect(result).toBe('queued')
-      expect(JSON.parse(await live.next())).toEqual(frame(envelope('bob', 'alice', 'm1')))
-      expect(await pending(alice)).toEqual([envelope('bob', 'alice', 'm1')])
+      expect(JSON.parse(await live.next())).toEqual(frame(envelope('bob', 'alice', M1)))
+      expect(await pending(alice)).toEqual([envelope('bob', 'alice', M1)])
     }))
 
   test('upgrade without a valid signature is rejected with 401', async () => {
@@ -263,7 +266,7 @@ describe('websocket delivery', () => {
       connection.socket.send('ping')
       expect(await connection.next()).toBe('pong')
 
-      const message = envelope('bob', 'alice', 'm1')
+      const message = envelope('bob', 'alice', M1)
       await post(bob, alice, message)
       expect(JSON.parse(await connection.next())).toEqual(frame(message))
       expect(connection.socket.readyState).toBe(WebSocket.OPEN)
@@ -272,7 +275,7 @@ describe('websocket delivery', () => {
   test('an expired message is never pushed', () =>
     finish(async () => {
       const [alice, bob] = await pairedPair()
-      await post(bob, alice, envelope('bob', 'alice', 'm1'))
+      await post(bob, alice, envelope('bob', 'alice', M1))
       await runInDurableObject(env.MAILBOX.get(env.MAILBOX.idFromName('alice')), (_instance, state) => {
         state.storage.sql.exec('UPDATE messages SET received_at = 1')
       })

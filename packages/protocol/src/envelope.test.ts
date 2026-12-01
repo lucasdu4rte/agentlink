@@ -4,6 +4,7 @@ import { base64urlEncode, utf8Encode } from './encoding'
 import { isEnvelope, openEnvelope, sealEnvelope, type Envelope } from './envelope'
 import { generateDeviceKeys, toPublicIdentity } from './keys'
 import type { Payload } from './payload'
+import { isMessageId } from './ulid'
 
 const alice = generateDeviceKeys()
 const bob = generateDeviceKeys()
@@ -68,9 +69,9 @@ test('ids are ULIDs and unique across calls', () => {
 test('uses the given id and clock', () => {
   const now = new Date('2026-11-30T12:00:00.000Z')
   const envelope = sealEnvelope({
-    payload, senderHandle: 'alice', senderKeys: alice, recipient: toPublicIdentity('bob', bob), id: 'custom-id', now,
+    payload, senderHandle: 'alice', senderKeys: alice, recipient: toPublicIdentity('bob', bob), id: '01JTEST0000000000000000001', now,
   })
-  expect(envelope).toMatchObject({ id: 'custom-id', from: 'alice', to: 'bob', sentAt: '2026-11-30T12:00:00.000Z' })
+  expect(envelope).toMatchObject({ id: '01JTEST0000000000000000001', from: 'alice', to: 'bob', sentAt: '2026-11-30T12:00:00.000Z' })
 })
 
 test('isEnvelope accepts exactly seven string fields', () => {
@@ -135,4 +136,30 @@ test('the recipient is bound as associated data: a re-signed tampered to is decr
 test('a validly signed garbage ciphertext is decrypt-failed', () => {
   const garbage = resign({ ...seal(), ciphertext: base64urlEncode(new Uint8Array(48).fill(7)) }, alice.signSecret)
   expect(open(garbage)).toEqual({ ok: false, reason: 'decrypt-failed' })
+})
+
+const BAD_IDS = [
+  ['a newline', '01JTEST000000000000000000\n'],
+  ['a flag shape', '--dangerously-skip-permissions-x'],
+  ['a replacement pattern', '$&$&$&$&$&$&$&$&$&$&$&$&$&'],
+  ['lowercase letters', '01jtest0000000000000000001'],
+  ['an excluded letter', '01JTEST000000000000000000U'],
+  ['the wrong length', '01JTEST000000000000000001'],
+  ['an empty value', ''],
+]
+
+test('isMessageId accepts generated ids and rejects anything else', () => {
+  expect(isMessageId(seal().id)).toBe(true)
+  for (const [, id] of BAD_IDS) expect(isMessageId(id)).toBe(false)
+  expect(isMessageId(7)).toBe(false)
+})
+
+test.each(BAD_IDS)('isEnvelope rejects an id with %s', (_name, id) => {
+  expect(isEnvelope({ ...seal(), id })).toBe(false)
+})
+
+test.each(BAD_IDS)('openEnvelope reports bad-signature for an id with %s even when it is validly signed', (_name, id) => {
+  const recipient = toPublicIdentity('bob', bob)
+  const forged = sealEnvelope({ payload, senderHandle: 'alice', senderKeys: alice, recipient, id })
+  expect(openEnvelope({ envelope: forged, recipientKeys: bob, sender: toPublicIdentity('alice', alice) })).toEqual({ ok: false, reason: 'bad-signature' })
 })

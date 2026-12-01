@@ -52,6 +52,8 @@ async function registered(handle: string): Promise<Party> {
   return { handle, keys, client }
 }
 
+const MESSAGE_ID = '01JTEST0000000000000000001'
+
 function envelope(from: string, to: string, id: string): Envelope {
   return { id, from, to, sentAt: '2026-11-30T12:00:00.000Z', nonce: 'n', ciphertext: 'c', signature: 's' }
 }
@@ -78,9 +80,9 @@ test('every request carries the three signature headers', async () => {
   await alice.client.mailboxStatus()
   await alice.client.createPairing()
   await alice.client.listPeers()
-  await alice.client.send(envelope('alice', 'bob', 'm1'))
+  await alice.client.send(envelope('alice', 'bob', MESSAGE_ID))
   await bob.client.fetchPending()
-  await bob.client.ack('m1')
+  await bob.client.ack(MESSAGE_ID)
   await alice.client.deletePeer('bob')
 
   expect(seenRequests).toHaveLength(7)
@@ -191,10 +193,10 @@ test('connect acks an envelope only after onEnvelope resolves', async () => {
       })
     },
   })
-  await alice.client.send(envelope('alice', 'bob', 'm1'))
+  await alice.client.send(envelope('alice', 'bob', MESSAGE_ID))
   await flush()
 
-  expect(received).toEqual(['m1'])
+  expect(received).toEqual([MESSAGE_ID])
   expect(relay.queued('bob')).toHaveLength(1)
 
   finish()
@@ -206,7 +208,7 @@ test('connect acks an envelope only after onEnvelope resolves', async () => {
 
 test('connect delivers messages queued before it connected', async () => {
   const { alice, bob } = await pairedParties()
-  await alice.client.send(envelope('alice', 'bob', 'm1'))
+  await alice.client.send(envelope('alice', 'bob', MESSAGE_ID))
   const received: string[] = []
   const connection = bob.client.connect({
     onEnvelope: async (incoming) => {
@@ -214,7 +216,7 @@ test('connect delivers messages queued before it connected', async () => {
     },
   })
   await flush()
-  expect(received).toEqual(['m1'])
+  expect(received).toEqual([MESSAGE_ID])
   expect(relay.queued('bob')).toHaveLength(0)
   connection.close()
 })
@@ -228,7 +230,7 @@ test('connect does not ack when onEnvelope rejects', async () => {
     },
     onError: (error) => errors.push(error),
   })
-  await alice.client.send(envelope('alice', 'bob', 'm1'))
+  await alice.client.send(envelope('alice', 'bob', MESSAGE_ID))
   await flush()
 
   expect(relay.queued('bob')).toHaveLength(1)

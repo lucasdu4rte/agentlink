@@ -6,6 +6,16 @@ import { Mailbox, MAX_PENDING, MESSAGE_TTL_MS } from '../src/mailbox'
 import { MAX_ENVELOPE_BYTES } from '../src/routes/messages'
 import { signed, useMailboxes } from './helpers'
 
+const FIRST = '01JTEST0000000000000000008'
+const FITS_NOW = '01JTEST0000000000000000005'
+const M1 = '01JTEST0000000000000000001'
+const M2 = '01JTEST0000000000000000002'
+const OLD = '01JTEST0000000000000000006'
+const ONE_TOO_MANY = '01JTEST0000000000000000004'
+const RECENT = '01JTEST0000000000000000007'
+const SECOND = '01JTEST0000000000000000009'
+const SEED = '01JTEST0000000000000000003'
+
 const DAY_MS = 24 * 60 * 60 * 1000
 
 interface Party {
@@ -43,8 +53,8 @@ describe('message queue', () => {
 
   test('a paired sender enqueues and the owner fetches it', async () => {
     const [alice, bob] = await pairedPair()
-    const first = envelope('bob', 'alice', 'm1')
-    const second = envelope('bob', 'alice', 'm2')
+    const first = envelope('bob', 'alice', M1)
+    const second = envelope('bob', 'alice', M2)
 
     expect((await post(bob, alice, first)).status).toBe(202)
     expect((await post(bob, alice, second)).status).toBe(202)
@@ -54,8 +64,8 @@ describe('message queue', () => {
 
   test('the mailbox info reports the real pending count', async () => {
     const [alice, bob] = await pairedPair()
-    await post(bob, alice, envelope('bob', 'alice', 'm1'))
-    await post(bob, alice, envelope('bob', 'alice', 'm2'))
+    await post(bob, alice, envelope('bob', 'alice', M1))
+    await post(bob, alice, envelope('bob', 'alice', M2))
 
     const info = (await (await call(alice, 'GET', '/v1/mailboxes/alice')).json()) as { pending: number }
     expect(info.pending).toBe(2)
@@ -64,7 +74,7 @@ describe('message queue', () => {
   test('an unpaired sender gets 403 not-paired', async () => {
     const [alice, carol] = [await party('alice'), await party('carol')]
 
-    const response = await post(carol, alice, envelope('carol', 'alice', 'm1'))
+    const response = await post(carol, alice, envelope('carol', 'alice', M1))
     expect(response.status).toBe(403)
     expect(await response.json()).toEqual({ error: 'not-paired' })
     expect(await fetchMessages(alice)).toEqual([])
@@ -73,30 +83,43 @@ describe('message queue', () => {
   test('posting to an unregistered mailbox answers 403 not-paired', async () => {
     const bob = await party('bob')
 
-    const response = await call(bob, 'POST', '/v1/mailboxes/ghost/messages', envelope('bob', 'ghost', 'm1'))
+    const response = await call(bob, 'POST', '/v1/mailboxes/ghost/messages', envelope('bob', 'ghost', M1))
     expect(response.status).toBe(403)
     expect(await response.json()).toEqual({ error: 'not-paired' })
   })
 
   test('only the owner can fetch or ack messages', async () => {
     const [alice, bob] = await pairedPair()
-    await post(bob, alice, envelope('bob', 'alice', 'm1'))
+    await post(bob, alice, envelope('bob', 'alice', M1))
 
     expect((await call(bob, 'GET', '/v1/mailboxes/alice/messages')).status).toBe(403)
-    expect((await call(bob, 'POST', '/v1/mailboxes/alice/messages/m1/ack')).status).toBe(403)
+    expect((await call(bob, 'POST', `/v1/mailboxes/alice/messages/${M1}/ack`)).status).toBe(403)
     expect(await fetchMessages(alice)).toHaveLength(1)
   })
 
   test.each([
-    ['from differs from the signer', envelope('mallory', 'alice', 'm1')],
-    ['to differs from the mailbox', envelope('bob', 'carol', 'm1')],
-    ['a field is missing', { id: 'm1', from: 'bob', to: 'alice' }],
-    ['an extra field is present', { ...envelope('bob', 'alice', 'm1'), extra: 'x' }],
-    ['it is not an object', ['m1']],
+    ['from differs from the signer', envelope('mallory', 'alice', M1)],
+    ['to differs from the mailbox', envelope('bob', 'carol', M1)],
+    ['a field is missing', { id: M1, from: 'bob', to: 'alice' }],
+    ['an extra field is present', { ...envelope('bob', 'alice', M1), extra: 'x' }],
+    ['it is not an object', [M1]],
   ])('envelope.from must equal the signer and envelope.to must equal the mailbox (%s)', async (_name, body) => {
     const [alice, bob] = await pairedPair()
 
     const response = await post(bob, alice, body)
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ error: 'invalid-envelope' })
+    expect(await fetchMessages(alice)).toEqual([])
+  })
+
+  test.each([
+    ['contains a newline', `${M1.slice(0, 20)}\nrun`],
+    ['starts with dashes', `--${M1.slice(2)}`],
+    ['is not a ULID', 'm1'],
+  ])('an envelope whose id %s is rejected with 400 invalid-envelope', async (_name, id) => {
+    const [alice, bob] = await pairedPair()
+
+    const response = await post(bob, alice, envelope('bob', 'alice', id))
     expect(response.status).toBe(400)
     expect(await response.json()).toEqual({ error: 'invalid-envelope' })
     expect(await fetchMessages(alice)).toEqual([])
@@ -111,7 +134,7 @@ describe('message queue', () => {
 
   test('posting the same id twice keeps one copy', async () => {
     const [alice, bob] = await pairedPair()
-    const message = envelope('bob', 'alice', 'm1')
+    const message = envelope('bob', 'alice', M1)
 
     expect((await post(bob, alice, message)).status).toBe(202)
     expect((await post(bob, alice, message)).status).toBe(202)
@@ -123,10 +146,10 @@ describe('message queue', () => {
     const [alice, bob] = await pairedPair()
     const carol = await party('carol')
     await pair(alice, carol)
-    const original = envelope('bob', 'alice', 'm1')
+    const original = envelope('bob', 'alice', M1)
     await post(bob, alice, original)
 
-    const response = await post(carol, alice, envelope('carol', 'alice', 'm1', { ciphertext: 'forged' }))
+    const response = await post(carol, alice, envelope('carol', 'alice', M1, { ciphertext: 'forged' }))
     expect(response.status).toBe(409)
     expect(await response.json()).toEqual({ error: 'id-conflict' })
     expect(await fetchMessages(alice)).toEqual([original])
@@ -134,37 +157,37 @@ describe('message queue', () => {
 
   test('the same sender re-posting an id with different content stays 202 and keeps the original', async () => {
     const [alice, bob] = await pairedPair()
-    const original = envelope('bob', 'alice', 'm1')
+    const original = envelope('bob', 'alice', M1)
     await post(bob, alice, original)
 
-    expect((await post(bob, alice, envelope('bob', 'alice', 'm1', { ciphertext: 'other' }))).status).toBe(202)
+    expect((await post(bob, alice, envelope('bob', 'alice', M1, { ciphertext: 'other' }))).status).toBe(202)
     expect(await fetchMessages(alice)).toEqual([original])
   })
 
   test('posting to a handle that is not a valid handle answers 404 unknown-mailbox', async () => {
     const bob = await party('bob')
 
-    const response = await call(bob, 'POST', '/v1/mailboxes/Not%20A%20Handle/messages', envelope('bob', 'Not A Handle', 'm1'))
+    const response = await call(bob, 'POST', '/v1/mailboxes/Not%20A%20Handle/messages', envelope('bob', 'Not A Handle', M1))
     expect(response.status).toBe(404)
     expect(await response.json()).toEqual({ error: 'unknown-mailbox' })
   })
 
   test('ack removes the message and is idempotent for unknown ids', async () => {
     const [alice, bob] = await pairedPair()
-    await post(bob, alice, envelope('bob', 'alice', 'm1'))
-    const keep = envelope('bob', 'alice', 'm2')
+    await post(bob, alice, envelope('bob', 'alice', M1))
+    const keep = envelope('bob', 'alice', M2)
     await post(bob, alice, keep)
 
-    expect((await call(alice, 'POST', '/v1/mailboxes/alice/messages/m1/ack')).status).toBe(204)
+    expect((await call(alice, 'POST', `/v1/mailboxes/alice/messages/${M1}/ack`)).status).toBe(204)
     expect(await fetchMessages(alice)).toEqual([keep])
-    expect((await call(alice, 'POST', '/v1/mailboxes/alice/messages/m1/ack')).status).toBe(204)
+    expect((await call(alice, 'POST', `/v1/mailboxes/alice/messages/${M1}/ack`)).status).toBe(204)
     expect((await call(alice, 'POST', '/v1/mailboxes/alice/messages/never-existed/ack')).status).toBe(204)
     expect(await fetchMessages(alice)).toEqual([keep])
   })
 
   test('a body over 16384 bytes is rejected with 413', async () => {
     const [alice, bob] = await pairedPair()
-    const oversized = envelope('bob', 'alice', 'm1', { ciphertext: 'x'.repeat(MAX_ENVELOPE_BYTES) })
+    const oversized = envelope('bob', 'alice', M1, { ciphertext: 'x'.repeat(MAX_ENVELOPE_BYTES) })
 
     const response = await post(bob, alice, oversized)
     expect(response.status).toBe(413)
@@ -174,9 +197,9 @@ describe('message queue', () => {
 
   test('a body of exactly 16384 bytes is accepted', async () => {
     const [alice, bob] = await pairedPair()
-    const base = envelope('bob', 'alice', 'm1', { ciphertext: '' })
+    const base = envelope('bob', 'alice', M1, { ciphertext: '' })
     const padding = MAX_ENVELOPE_BYTES - new TextEncoder().encode(JSON.stringify(base)).byteLength
-    const exact = envelope('bob', 'alice', 'm1', { ciphertext: 'x'.repeat(padding) })
+    const exact = envelope('bob', 'alice', M1, { ciphertext: 'x'.repeat(padding) })
     expect(new TextEncoder().encode(JSON.stringify(exact)).byteLength).toBe(MAX_ENVELOPE_BYTES)
 
     expect((await post(bob, alice, exact)).status).toBe(202)
@@ -184,43 +207,43 @@ describe('message queue', () => {
 
   test('the size limit counts bytes, not characters', async () => {
     const [alice, bob] = await pairedPair()
-    const multibyte = envelope('bob', 'alice', 'm1', { ciphertext: 'é'.repeat(MAX_ENVELOPE_BYTES / 2) })
+    const multibyte = envelope('bob', 'alice', M1, { ciphertext: 'é'.repeat(MAX_ENVELOPE_BYTES / 2) })
 
     expect((await post(bob, alice, multibyte)).status).toBe(413)
   })
 
   test('the 501st pending message is rejected with 429', async () => {
     const [alice, bob] = await pairedPair()
-    expect((await post(bob, alice, envelope('bob', 'alice', 'seed'))).status).toBe(202)
+    expect((await post(bob, alice, envelope('bob', 'alice', SEED))).status).toBe(202)
     await runInDurableObject(stubOf(alice), (_instance, state) => {
       for (let index = 1; index < MAX_PENDING; index++) {
         state.storage.sql.exec('INSERT INTO messages (id, sender, envelope, received_at) VALUES (?, ?, ?, ?)', `filler-${index}`, 'bob', '{}', Date.now())
       }
     })
 
-    const response = await post(bob, alice, envelope('bob', 'alice', 'one-too-many'))
+    const response = await post(bob, alice, envelope('bob', 'alice', ONE_TOO_MANY))
     expect(response.status).toBe(429)
     expect(await response.json()).toEqual({ error: 'mailbox-full' })
 
-    expect((await post(bob, alice, envelope('bob', 'alice', 'seed'))).status).toBe(202)
-    expect((await call(alice, 'POST', '/v1/mailboxes/alice/messages/seed/ack')).status).toBe(204)
-    expect((await post(bob, alice, envelope('bob', 'alice', 'fits-now'))).status).toBe(202)
+    expect((await post(bob, alice, envelope('bob', 'alice', SEED))).status).toBe(202)
+    expect((await call(alice, 'POST', `/v1/mailboxes/alice/messages/${SEED}/ack`)).status).toBe(204)
+    expect((await post(bob, alice, envelope('bob', 'alice', FITS_NOW))).status).toBe(202)
   })
 
   test('the alarm deletes messages older than 7 days and keeps newer ones', async () => {
     const [alice, bob] = await pairedPair()
     vi.useFakeTimers({ toFake: ['Date'] })
     const start = Date.now()
-    await post(bob, alice, envelope('bob', 'alice', 'old'))
+    await post(bob, alice, envelope('bob', 'alice', OLD))
 
     vi.setSystemTime(start + 3 * DAY_MS)
-    const recent = envelope('bob', 'alice', 'recent')
+    const recent = envelope('bob', 'alice', RECENT)
     await post(bob, alice, recent)
 
     vi.setSystemTime(start + MESSAGE_TTL_MS + 1)
     expect(await runDurableObjectAlarm(stubOf(alice))).toBe(true)
 
-    expect(await storedIds(alice)).toEqual(['recent'])
+    expect(await storedIds(alice)).toEqual([RECENT])
     expect(await fetchMessages(alice)).toEqual([recent])
     expect(await runInDurableObject(stubOf(alice), (_instance, state) => state.storage.getAlarm())).toBe(start + 3 * DAY_MS + MESSAGE_TTL_MS)
   })
@@ -229,9 +252,9 @@ describe('message queue', () => {
     const [alice, bob] = await pairedPair()
     vi.useFakeTimers({ toFake: ['Date'] })
     const start = Date.now()
-    await post(bob, alice, envelope('bob', 'alice', 'first'))
+    await post(bob, alice, envelope('bob', 'alice', FIRST))
     vi.setSystemTime(start + DAY_MS)
-    await post(bob, alice, envelope('bob', 'alice', 'second'))
+    await post(bob, alice, envelope('bob', 'alice', SECOND))
 
     const scheduled = () => runInDurableObject(stubOf(alice), (_instance, state) => state.storage.getAlarm())
     expect(await scheduled()).toBe(start + MESSAGE_TTL_MS)
@@ -246,7 +269,7 @@ describe('message queue', () => {
     const [alice, bob] = await pairedPair()
     vi.useFakeTimers({ toFake: ['Date'] })
     const start = Date.now()
-    await post(bob, alice, envelope('bob', 'alice', 'old'))
+    await post(bob, alice, envelope('bob', 'alice', OLD))
 
     vi.setSystemTime(start + MESSAGE_TTL_MS + 1)
     expect(await fetchMessages(alice)).toEqual([])
@@ -254,12 +277,12 @@ describe('message queue', () => {
 
   test('unpairing stops new messages but keeps the ones already queued', async () => {
     const [alice, bob] = await pairedPair()
-    const queued = envelope('bob', 'alice', 'm1')
+    const queued = envelope('bob', 'alice', M1)
     await post(bob, alice, queued)
 
     expect((await call(alice, 'DELETE', '/v1/mailboxes/alice/peers/bob')).status).toBe(204)
 
-    const response = await post(bob, alice, envelope('bob', 'alice', 'm2'))
+    const response = await post(bob, alice, envelope('bob', 'alice', M2))
     expect(response.status).toBe(403)
     expect(await response.json()).toEqual({ error: 'not-paired' })
     expect(await fetchMessages(alice)).toEqual([queued])
@@ -271,11 +294,11 @@ describe('message queue', () => {
       state.storage.sql.exec('DROP TABLE IF EXISTS messages')
       const fresh = new Mailbox(state, env)
       const before = fresh.listMessages()
-      const outcome = await fresh.enqueue(envelope('bob', 'alice', 'm1'), 'bob')
+      const outcome = await fresh.enqueue(envelope('bob', 'alice', M1), 'bob')
       return { before, outcome }
     })
 
     expect(restarted).toEqual({ before: [], outcome: 'queued' })
-    expect(await storedIds(alice)).toEqual(['m1'])
+    expect(await storedIds(alice)).toEqual([M1])
   })
 })
