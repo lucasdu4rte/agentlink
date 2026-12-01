@@ -54,8 +54,8 @@ const STATUS_LABELS: Record<ReviewStatus, string> = {
   failed: 'falhou',
 }
 
-const LINE_BREAKS = /[\t\n\r]+/g
-const UNSAFE_CHARACTERS = /[\p{Cc}\p{Cf}\u2028\u2029]/gu
+const LINE_BREAKS = /[\t\n\r\u2028\u2029]+/g
+const UNSAFE_CHARACTERS = /[\p{Cc}\p{Cf}]/gu
 const LOGGED_FIELD_MAX_LENGTH = 64
 
 export function sanitizeText(text: string): string {
@@ -67,6 +67,10 @@ export async function openMessaging(deps: Deps): Promise<Messaging> {
   return { deps, session, store: await deps.store() }
 }
 
+export function isKnownPeer(messaging: Messaging, handle: string): boolean {
+  return knownPeer(messaging, handle) !== undefined
+}
+
 function knownPeer(messaging: Messaging, handle: string): PeerConfig | undefined {
   const { peers } = messaging.session.config
   return Object.hasOwn(peers, handle) ? peers[handle] : undefined
@@ -76,6 +80,10 @@ function canonicalPrUrl(prUrl: string): string {
   const parsed = parsePrUrl(prUrl)
   if (parsed === null) throw new Error('invalid pull request URL in a validated payload')
   return parsed.canonicalUrl
+}
+
+export async function notifyAwaitingRelease(deps: Deps, peer: string, prUrl: string): Promise<void> {
+  await notifyQuietly(deps, 'agentlink: revisão aguardando você', `${peer} pediu revisão de ${prUrl}`)
 }
 
 async function notifyQuietly(deps: Deps, title: string, body: string): Promise<void> {
@@ -166,7 +174,7 @@ async function handleRequest(messaging: Messaging, envelope: Envelope, request: 
   const inserted = store.insert({ id: envelope.id, direction: 'in', peer: envelope.from, payload, state: 'pending' })
   if (inserted === 'duplicate') return { kind: 'duplicate', id: envelope.id }
   if (decision.decision === 'auto') return { kind: 'queued', id: envelope.id }
-  await notifyQuietly(deps, 'agentlink: revisão aguardando você', `${envelope.from} pediu revisão de ${prUrl}`)
+  await notifyAwaitingRelease(deps, envelope.from, prUrl)
   return { kind: 'held', id: envelope.id }
 }
 

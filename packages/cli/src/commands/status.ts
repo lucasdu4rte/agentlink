@@ -6,7 +6,7 @@ import { parseCommand, requirePositionals } from './args'
 import { openSession, type Session } from './session'
 
 const USAGE = 'Uso: agentlink status'
-const STATE_LABELS: Record<MessageState, string> = {
+const STATE_LABELS: Record<Exclude<MessageState, 'submitting'>, string> = {
   pending: 'pendentes',
   processing: 'em processamento',
   done: 'concluídas',
@@ -39,6 +39,6 @@ export async function status(args: string[], deps: Deps): Promise<void> {
   for (const [handle, peer] of peers) deps.stdout(`  ${handle} (GitHub: ${peer.githubLogin})`)
   deps.stdout('Mensagens locais:')
   for (const [state, label] of Object.entries(STATE_LABELS)) {
-    deps.stdout(`  ${label}: ${messages.filter((message) => message.state === state).length}`)
+    deps.stdout(`  ${label}: ${messages.filter((message) => (message.state === 'submitting' ? 'processing' : message.state) === state).length}`)
   }
 }

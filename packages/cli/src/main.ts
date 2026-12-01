@@ -10,7 +10,7 @@ import { run as runReview } from './commands/run'
 import { send } from './commands/send'
 import { status } from './commands/status'
 import { unpair } from './commands/unpair'
-import { loadConfig, saveConfig } from './config'
+import { AGENT_CONTEXT_ENV, loadConfig, saveConfig } from './config'
 import { keyAccessFor, type Deps } from './deps'
 import { CliError, describeRelayError } from './errors'
 import { createGitHub, type GitHub } from './github'
@@ -35,7 +35,7 @@ Comandos:
                                  mostra mensagens enviadas e recebidas
   ack <id>                       marca uma mensagem local como concluída
   review show <id> [--json]      mostra o que revisar em um pedido em andamento
-  review submit <id> (--approve | --comment) --body-file <arquivo>
+  review submit <id> (--approve | --comment) (--body <texto> | --body-file <arquivo>)
                                  publica a revisão no GitHub, após rechecar a política
   run <id>                       libera um pedido que aguarda liberação manual
   decline <id>                   recusa um pedido e avisa o autor`
@@ -80,6 +80,12 @@ function createDeps(env: NodeJS.ProcessEnv): { deps: Deps; dispose(): void } {
   return { deps, dispose: () => store?.close() }
 }
 
+const AGENT_REVIEW_SUBCOMMANDS = ['show', 'submit']
+
+function isAllowedInAgentContext(name: string | undefined, args: string[]): boolean {
+  return name === 'review' && args[0] !== undefined && AGENT_REVIEW_SUBCOMMANDS.includes(args[0])
+}
+
 function findCommand(name: string | undefined): Command | undefined {
   if (name === undefined || !Object.hasOwn(COMMANDS, name)) return undefined
   return COMMANDS[name]
@@ -106,6 +112,10 @@ export async function run(argv: string[], overrides: Partial<Deps> = {}): Promis
     if (name === '--help' || name === '-h' || name === 'help') {
       deps.stdout(USAGE)
       return 0
+    }
+    if (deps.env[AGENT_CONTEXT_ENV] === '1' && !isAllowedInAgentContext(name, args)) {
+      deps.stderr('Este comando não pode ser executado pelo agente revisor.')
+      return 1
     }
     const command = findCommand(name)
     if (command === undefined) {

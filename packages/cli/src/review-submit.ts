@@ -1,7 +1,7 @@
 import { SUMMARY_MAX_LENGTH, type ReviewStatus } from '@agentlink/protocol'
 import { CliError } from './errors'
-import { GitHubError, type PullRequestInfo } from './github'
-import { sendResult, type Messaging } from './inbound'
+import { GitHubError, type GitHub, type PullRequestInfo } from './github'
+import { isKnownPeer, notifyAwaitingRelease, sendResult, type Messaging } from './inbound'
 import { describeReason, evaluateRequest, type PolicyDecision, type RejectReason } from './policy'
 import type { StoredMessage } from './store'
 
@@ -46,9 +46,9 @@ export function incomingRequest(message: StoredMessage | null): (StoredMessage &
   return message as StoredMessage & { payload: { type: 'review-request' } }
 }
 
-async function fetchPr(messaging: Messaging, prUrl: string): Promise<PullRequestInfo> {
+export async function fetchPullRequest(github: GitHub, prUrl: string): Promise<PullRequestInfo> {
   try {
-    return await messaging.deps.github.viewPr(prUrl)
+    return await github.viewPr(prUrl)
   } catch (error) {
     if (!(error instanceof GitHubError)) throw error
     throw new CliError(`Não foi possível consultar o PR: ${error.message}`)
@@ -56,33 +56,50 @@ async function fetchPr(messaging: Messaging, prUrl: string): Promise<PullRequest
 }
 
 export async function failReview(messaging: Messaging, id: string, error: string, summary: string): Promise<void> {
-  await sendResult(messaging, id, 'failed', summary)
-  messaging.store.update(id, { state: 'failed', error })
+  const request = incomingRequest(messaging.store.get(id))
+  const peerGone = request !== null && !isKnownPeer(messaging, request.peer)
+  if (!peerGone) await sendResult(messaging, id, 'failed', summary)
+  messaging.store.update(id, { state: 'failed', error: peerGone ? `${error} (${REPLY_NOT_DELIVERED})` : error })
 }
 
-async function rejectReview(messaging: Messaging, id: string, reason: RejectReason): Promise<void> {
+export async function rejectReview(messaging: Messaging, id: string, reason: RejectReason): Promise<void> {
   const text = describeReason(reason)
   await failReview(messaging, id, text, text)
 }
 
+export function isMissingRelease(decision: PolicyDecision, request: StoredMessage): boolean {
+  return decision.decision === 'manual' && !request.released
+}
+
+async function requeueAwaitingRelease(messaging: Messaging, request: StoredMessage & { payload: { type: 'review-request' } }): Promise<void> {
+  requeue(messaging, request.id)
+  await notifyAwaitingRelease(messaging.deps, request.peer, request.payload.body.prUrl)
+}
+
+function requeue(messaging: Messaging, id: string): void {
+  messaging.store.update(id, { state: 'pending', headSha: null })
+}
+
 export async function startReview(messaging: Messaging, id: string): Promise<{ prUrl: string; headSha: string }> {
-  const { store, session } = messaging
+  const { store, session, deps } = messaging
   const request = incomingRequest(store.get(id))
   if (request === null) throw new StartRefusedError('unknown-request', `Pedido de revisão ${id} não encontrado.`)
   if (request.state !== 'pending') throw new StartRefusedError('not-pending', `O pedido ${id} não está pendente (estado: ${request.state}).`)
 
   const { prUrl } = request.payload.body
-  const pr = await fetchPr(messaging, prUrl)
+  const pr = await fetchPullRequest(deps.github, prUrl)
   const decision = evaluateRequest({ config: session.config, peer: request.peer, pr })
   if (decision.decision === 'reject') {
     await rejectReview(messaging, id, decision.reason)
     throw new StartRefusedError(decision.reason, `Revisão recusada: ${describeReason(decision.reason)}.`)
   }
-  if (decision.decision === 'manual' && !request.released) {
+  if (isMissingRelease(decision, request)) {
     throw new StartRefusedError('not-released', `O pedido ${id} exige liberação. Rode \`agentlink run ${id}\`.`)
   }
 
-  store.beginProcessing(id, pr.headRefOid)
+  if (!store.beginProcessing(id, pr.headRefOid)) {
+    throw new StartRefusedError('not-pending', `O pedido ${id} não está mais pendente.`)
+  }
   return { prUrl, headSha: pr.headRefOid }
 }
 
@@ -90,8 +107,24 @@ function withAgentPrefix(body: string): string {
   return body.startsWith(AGENT_REVIEW_PREFIX) ? body : `${AGENT_REVIEW_PREFIX} ${body}`
 }
 
-function isMissingRelease(decision: PolicyDecision, request: StoredMessage): boolean {
-  return decision.decision === 'manual' && !request.released
+async function publishClaimed(messaging: Messaging, input: { id: string; pr: PullRequestInfo; event: 'APPROVE' | 'COMMENT'; body: string }): Promise<void> {
+  try {
+    await messaging.deps.github.submitReview({ pr: input.pr, event: input.event, body: input.body })
+  } catch (error) {
+    messaging.store.update(input.id, { state: 'processing' })
+    if (!(error instanceof GitHubError)) throw error
+    throw new CliError(`Não foi possível publicar a revisão no GitHub: ${error.message}`)
+  }
+}
+
+async function replyDelivered(messaging: Messaging, id: string, status: 'approved' | 'commented', body: string): Promise<boolean> {
+  try {
+    await sendResult(messaging, id, status, body.slice(0, SUMMARY_MAX_LENGTH))
+    return true
+  } catch (error) {
+    messaging.deps.stderr(`A revisão foi publicada, mas a resposta ao autor não foi entregue: ${error instanceof Error ? error.message : String(error)}`)
+    return false
+  }
 }
 
 export async function submitReview(
@@ -103,36 +136,27 @@ export async function submitReview(
   if (request === null || request.state !== 'processing') return { kind: 'refused', reason: 'not-processing' }
   if (input.body.trim() === '') return { kind: 'refused', reason: 'empty-body' }
 
-  const pr = await fetchPr(messaging, request.payload.body.prUrl)
+  const pr = await fetchPullRequest(deps.github, request.payload.body.prUrl)
   const decision = evaluateRequest({ config: session.config, peer: request.peer, pr })
   if (decision.decision === 'reject') {
     await rejectReview(messaging, input.id, decision.reason)
     return { kind: 'refused', reason: decision.reason }
   }
   if (isMissingRelease(decision, request)) {
-    store.update(input.id, { state: 'pending' })
+    await requeueAwaitingRelease(messaging, request)
     return { kind: 'refused', reason: 'not-released' }
   }
   if (pr.headRefOid !== request.headSha) {
-    store.update(input.id, { state: 'pending' })
+    requeue(messaging, input.id)
     return { kind: 'stale' }
   }
+  if (!store.transition(input.id, 'processing', 'submitting')) return { kind: 'refused', reason: 'not-processing' }
 
   const body = input.event === 'APPROVE' ? withAgentPrefix(input.body) : input.body
-  try {
-    await deps.github.submitReview({ pr, event: input.event, body })
-  } catch (error) {
-    if (!(error instanceof GitHubError)) throw error
-    throw new CliError(`Não foi possível publicar a revisão no GitHub: ${error.message}`)
-  }
+  await publishClaimed(messaging, { id: input.id, pr, event: input.event, body })
 
   const status = input.event === 'APPROVE' ? 'approved' : 'commented'
-  try {
-    await sendResult(messaging, input.id, status, body.slice(0, SUMMARY_MAX_LENGTH))
-    store.update(input.id, { state: 'done' })
-  } catch (error) {
-    store.update(input.id, { state: 'done', error: REPLY_NOT_DELIVERED })
-    deps.stderr(`A revisão foi publicada, mas a resposta ao autor não foi entregue: ${error instanceof Error ? error.message : String(error)}`)
-  }
+  const delivered = await replyDelivered(messaging, input.id, status, body)
+  store.update(input.id, delivered ? { state: 'done' } : { state: 'done', error: REPLY_NOT_DELIVERED })
   return { kind: 'submitted', status }
 }

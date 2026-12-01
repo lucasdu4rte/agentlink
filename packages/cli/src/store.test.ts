@@ -97,8 +97,32 @@ test('beginProcessing marks the row processing and counts the attempt', () => {
   store.insert(incoming('01A'))
   store.beginProcessing('01A', 'sha1')
   expect(store.get('01A')).toMatchObject({ state: 'processing', attempts: 1, headSha: 'sha1' })
+  store.update('01A', { state: 'pending' })
   store.beginProcessing('01A', 'sha2')
   expect(store.get('01A')).toMatchObject({ attempts: 2, headSha: 'sha2' })
+})
+
+test('beginProcessing only moves a pending row', () => {
+  store.insert(incoming('01A'))
+  expect(store.beginProcessing('01A', 'sha1')).toBe(true)
+  expect(store.beginProcessing('01A', 'sha2')).toBe(false)
+  expect(store.get('01A')).toMatchObject({ state: 'processing', attempts: 1, headSha: 'sha1' })
+})
+
+test('transition moves a row only from the expected state', () => {
+  store.insert(incoming('01A'))
+  expect(store.transition('01A', 'processing', 'submitting')).toBe(false)
+  store.update('01A', { state: 'processing' })
+  expect(store.transition('01A', 'processing', 'submitting')).toBe(true)
+  expect(store.transition('01A', 'processing', 'submitting')).toBe(false)
+  expect(store.get('01A')?.state).toBe('submitting')
+})
+
+test('recoverInterrupted fails a row interrupted while submitting instead of republishing it', () => {
+  store.insert(incoming('01A'))
+  store.update('01A', { state: 'submitting' })
+  expect(store.recoverInterrupted()).toEqual({ requeued: [], failed: ['01A'] })
+  expect(store.get('01A')).toMatchObject({ state: 'failed', error: 'interrupted while submitting' })
 })
 
 test('recoverInterrupted requeues a first-attempt processing row', () => {
@@ -111,6 +135,7 @@ test('recoverInterrupted requeues a first-attempt processing row', () => {
 test('recoverInterrupted fails a second-attempt processing row', () => {
   store.insert(incoming('01A'))
   store.beginProcessing('01A', 'sha1')
+  store.update('01A', { state: 'pending' })
   store.beginProcessing('01A', 'sha1')
   expect(store.recoverInterrupted()).toEqual({ requeued: [], failed: ['01A'] })
   expect(store.get('01A')).toMatchObject({ state: 'failed', error: 'interrupted twice' })

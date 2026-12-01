@@ -239,7 +239,7 @@ test('a summary with invisible format characters and line separators is stored w
   await handleEnvelope(author, envelope)
 
   const stored = author.store.get(envelope.id)?.payload
-  expect(stored?.type === 'review-result' && stored.body.summary).toBe('approvedallgood')
+  expect(stored?.type === 'review-result' && stored.body.summary).toBe('approved all good')
 })
 
 test.each([

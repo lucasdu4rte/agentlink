@@ -117,7 +117,7 @@ test('new commits since the review started return stale and requeue', async () =
 
   expect(await submitReview(messaging, approve(id))).toEqual({ kind: 'stale' })
 
-  expect(messaging.store.get(id)?.state).toBe('pending')
+  expect(messaging.store.get(id)).toMatchObject({ state: 'pending', headSha: null })
   expect(lucas.github.reviews).toEqual([])
   expect(relay.queued('luis')).toEqual([])
 })
@@ -126,10 +126,13 @@ test('a PR retargeted to production after start is refused as not-released', asy
   const { id, messaging } = await processingRequest()
   lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
 
+  lucas.notifications.length = 0
+
   expect(await submitReview(messaging, approve(id))).toEqual({ kind: 'refused', reason: 'not-released' })
 
-  expect(messaging.store.get(id)?.state).toBe('pending')
+  expect(messaging.store.get(id)).toMatchObject({ state: 'pending', headSha: null })
   expect(lucas.github.reviews).toEqual([])
+  expect(lucas.notifications).toEqual([{ title: 'agentlink: revisão aguardando você', body: `luis pediu revisão de ${PR_URL}` }])
 })
 
 test('a released production request is approved', async () => {
@@ -229,6 +232,66 @@ test('when the reply fails after publishing, the state is done with error "reply
   expect(lucas.stderr.join('\n')).toContain('a resposta ao autor não foi entregue')
 })
 
+test('a publish failure releases the claim so the request can be submitted again', async () => {
+  const { id, messaging } = await processingRequest()
+  const publish = lucas.github.submitReview
+  lucas.github.submitReview = async () => {
+    throw new GitHubError('failed', 'boom')
+  }
+  await expect(submitReview(messaging, approve(id))).rejects.toBeInstanceOf(CliError)
+  lucas.github.submitReview = publish
+
+  expect(await submitReview(messaging, approve(id))).toEqual({ kind: 'submitted', status: 'approved' })
+  expect(lucas.github.reviews).toHaveLength(1)
+})
+
+test('only one of two concurrent submits publishes', async () => {
+  const { id, messaging } = await processingRequest()
+
+  const outcomes = await Promise.all([submitReview(messaging, approve(id)), submitReview(messaging, approve(id))])
+
+  expect(outcomes).toContainEqual({ kind: 'submitted', status: 'approved' })
+  expect(outcomes).toContainEqual({ kind: 'refused', reason: 'not-processing' })
+  expect(lucas.github.reviews).toHaveLength(1)
+  expect(relay.queued('luis')).toHaveLength(1)
+})
+
+test('a request of an unpaired peer is failed on submit with the reply recorded as not delivered', async () => {
+  const id = await receivedRequest()
+  const started = await openMessaging(lucas.deps)
+  await startReview(started, id)
+  lucas.saveConfig({ ...lucas.config(), peers: {} })
+  const messaging = await openMessaging(lucas.deps)
+
+  expect(await submitReview(messaging, approve(id))).toEqual({ kind: 'refused', reason: 'unknown-peer' })
+
+  expect(messaging.store.get(id)).toMatchObject({ state: 'failed', error: 'remetente não é um par configurado (reply not delivered)' })
+  expect(lucas.github.reviews).toEqual([])
+  expect(relay.queued('luis')).toEqual([])
+})
+
+test('startReview of an unpaired peer fails the request and throws the typed refusal', async () => {
+  const id = await receivedRequest()
+  lucas.saveConfig({ ...lucas.config(), peers: {} })
+  const messaging = await openMessaging(lucas.deps)
+
+  const failure = await startReview(messaging, id).catch((error: unknown) => error)
+
+  expect(failure).toBeInstanceOf(StartRefusedError)
+  expect((failure as StartRefusedError).reason).toBe('unknown-peer')
+  expect(messaging.store.get(id)).toMatchObject({ state: 'failed', error: 'remetente não é um par configurado (reply not delivered)' })
+})
+
+test('decline of an unpaired peer still closes the request', async () => {
+  const id = await receivedRequest()
+  lucas.saveConfig({ ...lucas.config(), peers: {} })
+
+  expect(await lucas.run('decline', id)).toBe(0)
+
+  expect((await lucas.deps.store()).get(id)).toMatchObject({ state: 'failed', error: 'recusado (reply not delivered)' })
+  expect(relay.queued('luis')).toEqual([])
+})
+
 test('startReview records the head sha, enters processing and returns the PR data', async () => {
   const id = await receivedRequest()
   const messaging = await openMessaging(lucas.deps)
@@ -270,6 +333,21 @@ test('startReview only starts pending requests', async () => {
 
   expect((failure as StartRefusedError).reason).toBe('not-pending')
   expect(messaging.store.get(id)?.attempts).toBe(1)
+})
+
+test('startReview does not move a request that stopped being pending after it was read', async () => {
+  const id = await receivedRequest()
+  const messaging = await openMessaging(lucas.deps)
+  const github = lucas.github.viewPr
+  lucas.github.viewPr = async (prUrl) => {
+    messaging.store.update(id, { state: 'processing' })
+    return github(prUrl)
+  }
+
+  const failure = await startReview(messaging, id).catch((error: unknown) => error)
+
+  expect((failure as StartRefusedError).reason).toBe('not-pending')
+  expect(messaging.store.get(id)?.attempts).toBe(0)
 })
 
 test('startReview of an unknown id is refused', async () => {
@@ -318,14 +396,31 @@ test('run on a request that is not held exits 1', async () => {
   expect(lucas.stderr.join('\n')).toContain('não está aguardando liberação')
 })
 
-test('run on a request the policy now rejects exits 1 without releasing it', async () => {
-  lucas.github.addPr(pullRequest({ baseRefName: 'production', state: 'CLOSED' }))
+test('run on a pending request the policy now rejects fails it, replies failed and says why', async () => {
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
   const id = await receivedRequest()
   const store = await lucas.deps.store()
-  expect(store.get(id)?.state).toBe('failed')
+  expect(store.get(id)?.state).toBe('pending')
+  lucas.github.addPr(pullRequest({ baseRefName: 'production', state: 'CLOSED' }))
 
   expect(await lucas.run('run', id)).toBe(1)
-  expect(store.get(id)?.released).toBe(false)
+
+  expect(store.get(id)).toMatchObject({ state: 'failed', released: false, error: 'o PR não está aberto' })
+  expect(lucas.stderr.join('\n')).toContain('o PR não está aberto')
+  expect(resultBody((await openedReplies())[0])).toMatchObject({ status: 'failed', summary: 'o PR não está aberto' })
+})
+
+test('run exits 1 when the PR cannot be fetched and leaves the request pending', async () => {
+  lucas.github.addPr(pullRequest({ baseRefName: 'production' }))
+  const id = await receivedRequest()
+  lucas.github.viewPr = async () => {
+    throw new GitHubError('failed', 'boom')
+  }
+
+  expect(await lucas.run('run', id)).toBe(1)
+
+  expect((await lucas.deps.store()).get(id)).toMatchObject({ state: 'pending', released: false })
+  expect(lucas.stderr.join('\n')).toContain('Não foi possível consultar o PR')
 })
 
 function bodyFile(text: string): string {
@@ -370,6 +465,22 @@ test('review submit exits 1 when publishing to GitHub fails', async () => {
   expect(await lucas.run('review', 'submit', id, '--approve', '--body-file', bodyFile('x'))).toBe(1)
 
   expect((await lucas.deps.store()).get(id)?.state).toBe('processing')
+})
+
+test('review submit --body publishes the text without a file', async () => {
+  const { id } = await processingRequest()
+
+  expect(await lucas.run('review', 'submit', id, '--comment', '--body', 'achei um problema')).toBe(0)
+
+  expect(lucas.github.reviews[0]).toMatchObject({ event: 'COMMENT', body: 'achei um problema' })
+})
+
+test('review submit with both --body and --body-file is a usage error', async () => {
+  const { id } = await processingRequest()
+
+  expect(await lucas.run('review', 'submit', id, '--approve', '--body', 'x', '--body-file', bodyFile('y'))).toBe(2)
+
+  expect(lucas.github.reviews).toEqual([])
 })
 
 test.each([

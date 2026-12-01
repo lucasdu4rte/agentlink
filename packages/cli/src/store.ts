@@ -4,7 +4,7 @@ import { xchacha20poly1305 } from '@noble/ciphers/chacha.js'
 import { utf8Decode, utf8Encode, type Payload } from '@agentlink/protocol'
 import { ensurePrivateDir, ensurePrivateFile } from './private-files'
 
-export type MessageState = 'pending' | 'processing' | 'done' | 'failed' | 'unsupported'
+export type MessageState = 'pending' | 'processing' | 'submitting' | 'done' | 'failed' | 'unsupported'
 
 export interface StoredMessage {
   id: string
@@ -161,8 +161,18 @@ export class MessageStore {
     this.apply(id, assignments, values)
   }
 
-  beginProcessing(id: string, headSha: string): void {
-    this.apply(id, ['state = ?', 'attempts = attempts + 1', 'head_sha = ?'], ['processing', headSha])
+  beginProcessing(id: string, headSha: string): boolean {
+    const result = this.db
+      .query("UPDATE messages SET state = 'processing', attempts = attempts + 1, head_sha = ?, updated_at = ? WHERE id = ? AND state = 'pending'")
+      .run(headSha, this.timestamp(), id)
+    return result.changes > 0
+  }
+
+  transition(id: string, from: MessageState, to: MessageState): boolean {
+    const result = this.db
+      .query('UPDATE messages SET state = ?, updated_at = ? WHERE id = ? AND state = ?')
+      .run(to, this.timestamp(), id, from)
+    return result.changes > 0
   }
 
   recoverInterrupted(): { requeued: string[]; failed: string[] } {
@@ -173,6 +183,11 @@ export class MessageStore {
         id: string
         attempts: number
       }[]
+      const submitting = this.db.query("SELECT id FROM messages WHERE state = 'submitting'").all() as { id: string }[]
+      for (const { id } of submitting) {
+        this.update(id, { state: 'failed', error: 'interrupted while submitting' })
+        failed.push(id)
+      }
       for (const { id, attempts } of rows) {
         if (attempts >= MAX_ATTEMPTS) {
           this.update(id, { state: 'failed', error: 'interrupted twice' })

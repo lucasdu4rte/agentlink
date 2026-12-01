@@ -21,6 +21,19 @@ test('defaultConfig uses auto by default and manual for production', () => {
   expect(config.runner.command).toEqual(DEFAULT_RUNNER_COMMAND)
 })
 
+test('the default runner only allows the review commands and read-only gh', () => {
+  expect(DEFAULT_RUNNER_COMMAND).toEqual([
+    'claude',
+    '-p',
+    '/pr-review-exchange process {id}',
+    '--allowedTools',
+    'Bash(agentlink review show:*)',
+    'Bash(agentlink review submit:*)',
+    'Bash(gh pr view:*)',
+    'Bash(gh pr diff:*)',
+  ])
+})
+
 test('modeFor falls back to default for an unlisted branch', () => {
   const config = defaultConfig('lucas', 'https://relay.example')
   expect(modeFor(config, 'production')).toBe('manual')

@@ -5,9 +5,9 @@ import { openMessaging } from '../inbound'
 import { describeRefusal, incomingRequest, submitReview } from '../review-submit'
 import { parseCommand, requirePositionals } from './args'
 
-const USAGE = `Uso: agentlink review submit <id> (--approve | --comment) --body-file <arquivo>
+const USAGE = `Uso: agentlink review submit <id> (--approve | --comment) (--body <texto> | --body-file <arquivo>)
      agentlink review show <id> [--json]`
-const SUBMIT_USAGE = 'Uso: agentlink review submit <id> (--approve | --comment) --body-file <arquivo>'
+const SUBMIT_USAGE = 'Uso: agentlink review submit <id> (--approve | --comment) (--body <texto> | --body-file <arquivo>)'
 const SHOW_USAGE = 'Uso: agentlink review show <id> [--json]'
 
 function readBody(path: string): string {
@@ -21,7 +21,7 @@ function readBody(path: string): string {
 async function submit(args: string[], deps: Deps): Promise<void> {
   const { positionals, values } = parseCommand(
     args,
-    { approve: { type: 'boolean' }, comment: { type: 'boolean' }, 'body-file': { type: 'string' } },
+    { approve: { type: 'boolean' }, comment: { type: 'boolean' }, body: { type: 'string' }, 'body-file': { type: 'string' } },
     SUBMIT_USAGE,
   )
   const [id] = requirePositionals(positionals, 1, SUBMIT_USAGE) as [string]
@@ -29,8 +29,10 @@ async function submit(args: string[], deps: Deps): Promise<void> {
     throw new UsageError(`Informe exatamente um entre --approve e --comment.\n${SUBMIT_USAGE}`)
   }
   const bodyFile = values['body-file']
-  if (bodyFile === undefined) throw new UsageError(`Informe --body-file.\n${SUBMIT_USAGE}`)
-  const body = readBody(bodyFile)
+  if ((values.body === undefined) === (bodyFile === undefined)) {
+    throw new UsageError(`Informe exatamente um entre --body e --body-file.\n${SUBMIT_USAGE}`)
+  }
+  const body = values.body ?? readBody(bodyFile as string)
 
   const messaging = await openMessaging(deps)
   const outcome = await submitReview(messaging, { id, event: values.approve ? 'APPROVE' : 'COMMENT', body })

@@ -1,8 +1,8 @@
 import type { Deps } from '../deps'
 import { CliError } from '../errors'
-import { GitHubError } from '../github'
-import { evaluateRequest } from '../policy'
-import { incomingRequest } from '../review-submit'
+import { openMessaging } from '../inbound'
+import { describeReason, evaluateRequest } from '../policy'
+import { fetchPullRequest, incomingRequest, rejectReview } from '../review-submit'
 import { parseCommand, requirePositionals } from './args'
 
 const USAGE = 'Uso: agentlink run <id>'
@@ -10,18 +10,17 @@ const USAGE = 'Uso: agentlink run <id>'
 export async function run(args: string[], deps: Deps): Promise<void> {
   const { positionals } = parseCommand(args, {}, USAGE)
   const [id] = requirePositionals(positionals, 1, USAGE) as [string]
-  const store = await deps.store()
+  const messaging = await openMessaging(deps)
+  const { store, session } = messaging
   const request = incomingRequest(store.get(id))
   if (request === null) throw new CliError(`Pedido de revisão ${id} não encontrado.`)
   if (request.state !== 'pending') throw new CliError(`O pedido ${id} não está pendente (estado: ${request.state}).`)
 
-  let decision
-  try {
-    const pr = await deps.github.viewPr(request.payload.body.prUrl)
-    decision = evaluateRequest({ config: deps.config.load(), peer: request.peer, pr })
-  } catch (error) {
-    if (!(error instanceof GitHubError)) throw error
-    throw new CliError(`Não foi possível consultar o PR: ${error.message}`)
+  const pr = await fetchPullRequest(deps.github, request.payload.body.prUrl)
+  const decision = evaluateRequest({ config: session.config, peer: request.peer, pr })
+  if (decision.decision === 'reject') {
+    await rejectReview(messaging, id, decision.reason)
+    throw new CliError(`O pedido ${id} foi recusado: ${describeReason(decision.reason)}.`)
   }
   if (decision.decision !== 'manual') throw new CliError(`O pedido ${id} não está aguardando liberação.`)
 

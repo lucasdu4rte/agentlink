@@ -20,12 +20,15 @@ export interface Config {
   runner: { command: string[] }
 }
 
+export const AGENT_CONTEXT_ENV = 'AGENTLINK_AGENT_CONTEXT'
+
 export const DEFAULT_RUNNER_COMMAND = [
   'claude',
   '-p',
   '/pr-review-exchange process {id}',
   '--allowedTools',
-  'Bash(agentlink:*)',
+  'Bash(agentlink review show:*)',
+  'Bash(agentlink review submit:*)',
   'Bash(gh pr view:*)',
   'Bash(gh pr diff:*)',
 ]
