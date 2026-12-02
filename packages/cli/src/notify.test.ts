@@ -56,10 +56,33 @@ test('Windows runs a fixed PowerShell script and hands title and body over throu
   expect(call?.options).toEqual({ env: { AGENTLINK_NOTIFY_TITLE: HOSTILE_TITLE, AGENTLINK_NOTIFY_BODY: HOSTILE_BODY }, timeoutMs: 10_000 })
 })
 
+test('WSL shows the balloon through the Windows host and shares title and body with it', async () => {
+  const calls: Call[] = []
+
+  await createNotifier('linux', recordingExec(calls), { WSL_DISTRO_NAME: 'Ubuntu' }).notify(HOSTILE_TITLE, HOSTILE_BODY)
+
+  const [call] = calls
+  expect(call?.command).toBe('powershell.exe')
+  expect(call?.args).toHaveLength(4)
+  expect(call?.args.join(' ')).not.toContain('Remove-Item')
+  expect(call?.options).toEqual({
+    env: { AGENTLINK_NOTIFY_TITLE: HOSTILE_TITLE, AGENTLINK_NOTIFY_BODY: HOSTILE_BODY, WSLENV: 'AGENTLINK_NOTIFY_TITLE:AGENTLINK_NOTIFY_BODY' },
+    timeoutMs: 10_000,
+  })
+})
+
+test('Linux outside WSL uses notify-send with title and body as separate arguments', async () => {
+  const calls: Call[] = []
+
+  await createNotifier('linux', recordingExec(calls), {}).notify(HOSTILE_TITLE, HOSTILE_BODY)
+
+  expect(calls).toEqual([{ command: 'notify-send', args: ['--', HOSTILE_TITLE, HOSTILE_BODY], options: { timeoutMs: 10_000 } }])
+})
+
 test('other platforms do nothing', async () => {
   const calls: Call[] = []
 
-  await createNotifier('linux', recordingExec(calls)).notify('title', 'body')
+  await createNotifier('freebsd', recordingExec(calls), {}).notify('title', 'body')
 
   expect(calls).toEqual([])
 })

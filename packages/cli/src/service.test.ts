@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { service } from './commands/service'
 import type { Exec } from './github'
-import { installService, launchdPlist, serviceEnvironment, scheduledTaskArgs, SERVICE_LABEL, type ServiceHost } from './service'
+import { installService, launchdPlist, serviceEnvironment, scheduledTaskArgs, SERVICE_LABEL, systemdUnit, type ServiceHost } from './service'
 import { createFakeRelay } from '../test/fake-relay'
 import { createDevice, type Device } from '../test/harness'
 
@@ -58,11 +58,81 @@ test('scheduled task runs at logon for the current user with the quoted exe path
 })
 
 test('install on an unsupported platform exits 1 with a clear message', async () => {
-  const failure = await service(['install'], device.deps, hostFor({ platform: 'linux' })).catch((error) => error)
+  const failure = await service(['install'], device.deps, hostFor({ platform: 'freebsd' })).catch((error) => error)
 
   expect(failure.exitCode).toBe(1)
-  expect(failure.message).toBe('A instalação do serviço só é suportada no macOS e no Windows.')
+  expect(failure.message).toBe('A instalação do serviço só é suportada no macOS, no Linux e no Windows.')
   expect(calls).toEqual([])
+})
+
+const unitFile = () => join(home, '.config', 'systemd', 'user', 'agentlink-watch.service')
+const linuxDeps = (env: NodeJS.ProcessEnv = { PATH: '/usr/bin' }) => ({ ...device.deps, env })
+
+test('systemd unit runs "<exe> watch", restarts on failure and starts with the user session', () => {
+  const unit = systemdUnit('/home/luis/.local/bin/agentlink', { path: '/usr/bin:/mnt/c/Program Files/x', agentlinkHome: '/data/agentlink' })
+
+  expect(unit).toContain('ExecStart="/home/luis/.local/bin/agentlink" watch\n')
+  expect(unit).toContain('Environment="PATH=/usr/bin:/mnt/c/Program Files/x"\n')
+  expect(unit).toContain('Environment="AGENTLINK_HOME=/data/agentlink"\n')
+  expect(unit).toContain('Restart=on-failure\nRestartSec=30\n')
+  expect(unit).toContain('WantedBy=default.target')
+})
+
+test('systemd unit escapes quotes, backslashes, specifiers and variable references', () => {
+  const unit = systemdUnit('/opt/a "b"/100%/$HOME/agentlink', { path: '/x\\y:/50%' })
+
+  expect(unit).toContain('ExecStart="/opt/a \\"b\\"/100%%/$$HOME/agentlink" watch\n')
+  expect(unit).toContain('Environment="PATH=/x\\\\y:/50%%"\n')
+  expect(unit).not.toContain('AGENTLINK_HOME')
+})
+
+test('install on Linux writes the unit, reloads systemd, enables and restarts it', async () => {
+  await service(['install'], linuxDeps(), hostFor({ platform: 'linux', executablePath: '/home/luis/.local/bin/agentlink' }))
+
+  expect(readFileSync(unitFile(), 'utf8')).toContain('ExecStart="/home/luis/.local/bin/agentlink" watch')
+  expect(calls).toEqual([
+    { command: 'systemctl', args: ['--user', 'show-environment'] },
+    { command: 'systemctl', args: ['--user', 'daemon-reload'] },
+    { command: 'systemctl', args: ['--user', 'enable', 'agentlink-watch.service'] },
+    { command: 'systemctl', args: ['--user', 'restart', 'agentlink-watch.service'] },
+  ])
+})
+
+test('install on Linux honours XDG_CONFIG_HOME', async () => {
+  const configHome = join(home, 'xdg')
+
+  await service(['install'], linuxDeps({ PATH: '/usr/bin', XDG_CONFIG_HOME: configHome }), hostFor({ platform: 'linux' }))
+
+  expect(existsSync(join(configHome, 'systemd', 'user', 'agentlink-watch.service'))).toBe(true)
+})
+
+test('install on Linux without a user systemd explains the WSL setting and writes nothing', async () => {
+  const unavailable: Exec[] = [
+    async () => ({ code: 1, stdout: '', stderr: 'Failed to connect to bus' }),
+    async () => {
+      throw Object.assign(new Error('spawn systemctl ENOENT'), { code: 'ENOENT' })
+    },
+  ]
+  for (const exec of unavailable) {
+    const failure = await service(['install'], linuxDeps(), hostFor({ platform: 'linux', exec })).catch((error) => error)
+
+    expect(failure.exitCode).toBe(1)
+    expect(failure.message).toContain('/etc/wsl.conf')
+    expect(failure.message).toContain('agentlink watch')
+  }
+  expect(existsSync(unitFile())).toBe(false)
+})
+
+test('uninstall on Linux disables the unit and removes the file', async () => {
+  const host = hostFor({ platform: 'linux' })
+  await service(['install'], linuxDeps(), host)
+  calls = []
+
+  await service(['uninstall'], linuxDeps(), host)
+
+  expect(existsSync(unitFile())).toBe(false)
+  expect(calls).toContainEqual({ command: 'systemctl', args: ['--user', 'disable', '--now', 'agentlink-watch.service'] })
+  expect(calls.at(-1)).toEqual({ command: 'systemctl', args: ['--user', 'daemon-reload'] })
 })
 
 test('install on macOS writes the plist, creates the log dir and bootstraps the agent', async () => {

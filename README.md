@@ -28,12 +28,24 @@ Anote a URL publicada (`https://agentlink-relay.<conta>.workers.dev`). Entregue 
 
 ## Instalação
 
+No macOS, no Linux e no WSL, com o `gh` autenticado numa conta que tenha acesso a este repositório:
+
+```sh
+gh api repos/lucasdu4rte/agentlink/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
+```
+
+O instalador baixa o binário da última release para `~/.local/bin/agentlink`. `AGENTLINK_VERSION=v0.1.0` fixa uma versão e `AGENTLINK_INSTALL_DIR` troca a pasta. Rodar de novo atualiza.
+
+No Windows, instale dentro do WSL se o `claude` e o `gh` estiverem lá: o `agentlink` precisa estar no mesmo ambiente que os dois. Para o Windows nativo, baixe `agentlink-windows-x64.exe` da release e coloque numa pasta do `PATH` como `agentlink.exe`.
+
+### A partir do código
+
 ```sh
 bun install
 bun run build
 ```
 
-Gera `dist/agentlink-darwin-arm64`, `dist/agentlink-darwin-x64` e `dist/agentlink-windows-x64.exe`. Copie o binário da plataforma para uma pasta do `PATH` como `agentlink` (`agentlink.exe` no Windows).
+Gera em `dist/` os binários `agentlink-darwin-arm64`, `agentlink-darwin-x64`, `agentlink-linux-x64`, `agentlink-linux-arm64` e `agentlink-windows-x64.exe`. Para publicar uma release: `gh release create v<versão> dist/agentlink-*`.
 
 Requisitos na máquina: [`gh`](https://cli.github.com) autenticado com a conta que revisa e o Claude Code (`claude`). A skill serve à sessão interativa (pedir revisão, consultar, liberar ou recusar pedidos); a revisão dos pedidos recebidos não depende dela. Instale com:
 
@@ -47,7 +59,7 @@ agentlink skill install
 agentlink init lucas --relay https://agentlink-relay.<conta>.workers.dev
 ```
 
-O `init` pede o segredo de convite (ou lê `AGENTLINK_INVITE`), gera as chaves do dispositivo e as guarda no cofre do sistema (Keychain no macOS, Credential Manager no Windows). O relay só aceita `https`; `http` vale apenas para `localhost`, `127.0.0.1` e `[::1]`, para testes locais.
+O `init` pede o segredo de convite (ou lê `AGENTLINK_INVITE`), gera as chaves do dispositivo e as guarda no cofre do sistema (Keychain no macOS, Credential Manager no Windows). No Linux e no WSL, onde normalmente não há cofre, elas ficam em `secrets.json` na pasta de dados (`~/.local/share/agentlink`), legível só pelo dono; `AGENTLINK_SECRET_STORE=keychain` força o cofre do sistema. O relay só aceita `https`; `http` vale apenas para `localhost`, `127.0.0.1` e `[::1]`, para testes locais.
 
 ### Pareamento
 
@@ -123,6 +135,7 @@ Códigos de saída: `0` ok, `1` erro, `2` uso incorreto, `3` revisão desatualiz
 ### Serviço de login
 
 - **macOS:** `service install` cria um agente do `launchd` com `RunAtLoad` e `KeepAlive` (`SuccessfulExit = false`). O `watch` sobe a cada login e o `launchd` o reinicia, com intervalo mínimo de 30 s, sempre que ele terminar com erro.
+- **Linux e WSL:** `service install` cria a unidade `agentlink-watch.service` do `systemd --user`, com `Restart=on-failure` a cada 30 s. No WSL isso exige o systemd ligado (`[boot]` e `systemd=true` em `/etc/wsl.conf`, depois `wsl --shutdown` no Windows); sem ele, o comando explica isso e a alternativa é deixar `agentlink watch` aberto num terminal. O serviço roda enquanto a distribuição do WSL estiver ativa. O aviso de revisão manual aparece como balão do Windows, via `powershell.exe`.
 - **Windows:** `service install` cria a tarefa agendada `agentlink-watch` (gatilho: logon) e a inicia na hora. A tarefa **não reinicia o `watch` se ele cair**: até o próximo login, nada é revisado. Depois de uma queda, rode `schtasks /Run /TN agentlink-watch` (ou `agentlink watch` num terminal). Os pedidos que chegarem nesse intervalo ficam no relay por até 7 dias.
 
 ## Confinamento do agente revisor
@@ -186,6 +199,13 @@ O `e2e` sobe o relay com `wrangler dev` (modo local, sem login nem deploy) numa 
 - O confinamento vale para o comando padrão. Um `[runner] command` próprio roda com o que você der a ele (ainda sem o token do `gh` no ambiente).
 - Um dispositivo por pessoa; sem grupos.
 - O limite da fila do relay é de 7 dias; mensagens não coletadas nesse prazo se perdem.
+
+## Verificação pendente no WSL
+
+O binário Linux foi executado num container (`init`, `status`, arquivo de chaves `600`, `skill install` e a recusa do `service install` sem systemd), contra o relay publicado. Falta confirmar no WSL de verdade:
+
+1. `agentlink service install` com o systemd ligado: `systemctl --user status agentlink-watch` deve mostrar `active (running)`.
+2. O balão de revisão manual: com um pedido para uma branch em modo `manual`, o `watch` deve mostrar "agentlink: revisão aguardando você" no Windows.
 
 ## Verificação pendente no Windows
 

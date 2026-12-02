@@ -23,16 +23,35 @@ const WINDOWS_SCRIPT = [
   `} $env:${TITLE_VARIABLE} $env:${BODY_VARIABLE}`,
 ].join(' ')
 
+const POWERSHELL_ARGS = ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_SCRIPT]
+const WSL_SHARED_VARIABLES = `${TITLE_VARIABLE}:${BODY_VARIABLE}`
+
 type Dispatch = (exec: Exec, title: string, body: string) => Promise<unknown>
+
+const notifyThroughWindowsHost: Dispatch = (exec, title, body) =>
+  exec('powershell.exe', POWERSHELL_ARGS, {
+    env: { [TITLE_VARIABLE]: title, [BODY_VARIABLE]: body, WSLENV: WSL_SHARED_VARIABLES },
+    timeoutMs: NOTIFY_TIMEOUT_MS,
+  })
+
+const notifyThroughDesktop: Dispatch = (exec, title, body) => exec('notify-send', ['--', title, body], { timeoutMs: NOTIFY_TIMEOUT_MS })
 
 const DISPATCHERS: Partial<Record<NodeJS.Platform, Dispatch>> = {
   darwin: (exec, title, body) => exec('osascript', [...MACOS_SCRIPT.flatMap((line) => ['-e', line]), title, body], { timeoutMs: NOTIFY_TIMEOUT_MS }),
-  win32: (exec, title, body) =>
-    exec('powershell', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_SCRIPT], { env: { [TITLE_VARIABLE]: title, [BODY_VARIABLE]: body }, timeoutMs: NOTIFY_TIMEOUT_MS }),
+  win32: (exec, title, body) => exec('powershell', POWERSHELL_ARGS, { env: { [TITLE_VARIABLE]: title, [BODY_VARIABLE]: body }, timeoutMs: NOTIFY_TIMEOUT_MS }),
 }
 
-export function createNotifier(platform: NodeJS.Platform = process.platform, exec: Exec = defaultExec): Notifier {
-  const dispatch = DISPATCHERS[platform]
+export function isWsl(env: NodeJS.ProcessEnv): boolean {
+  return (env.WSL_DISTRO_NAME ?? '') !== ''
+}
+
+function dispatcherFor(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): Dispatch | undefined {
+  if (platform !== 'linux') return DISPATCHERS[platform]
+  return isWsl(env) ? notifyThroughWindowsHost : notifyThroughDesktop
+}
+
+export function createNotifier(platform: NodeJS.Platform = process.platform, exec: Exec = defaultExec, env: NodeJS.ProcessEnv = process.env): Notifier {
+  const dispatch = dispatcherFor(platform, env)
   return {
     notify: async (title, body) => {
       if (dispatch === undefined) return

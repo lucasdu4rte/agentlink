@@ -8,6 +8,7 @@ import { ensurePrivateDir } from './private-files'
 
 export const SERVICE_LABEL = 'co.agentlink.watch'
 export const SCHEDULED_TASK_NAME = 'agentlink-watch'
+export const SYSTEMD_UNIT_NAME = 'agentlink-watch.service'
 
 export interface ServiceHost {
   platform: NodeJS.Platform
@@ -102,6 +103,37 @@ export function scheduledTaskArgs(executablePath: string, agentlinkHome?: string
   return ['/Create', '/TN', SCHEDULED_TASK_NAME, '/SC', 'ONLOGON', '/RL', 'LIMITED', '/F', '/TR', action]
 }
 
+function systemdQuote(value: string): string {
+  return `"${value.replace(/[\\"]/g, (char) => `\\${char}`).replace(/%/g, '%%')}"`
+}
+
+function systemdCommandWord(value: string): string {
+  return systemdQuote(value).replace(/\$/g, '$$$$')
+}
+
+export function systemdUnit(executablePath: string, environment: ServiceEnvironment = { path: FALLBACK_PATH }): string {
+  const variables = [`PATH=${environment.path}`]
+  if (environment.agentlinkHome !== undefined) variables.push(`AGENTLINK_HOME=${environment.agentlinkHome}`)
+  return `[Unit]
+Description=agentlink watch
+After=network-online.target
+
+[Service]
+ExecStart=${systemdCommandWord(executablePath)} watch
+${variables.map((variable) => `Environment=${systemdQuote(variable)}`).join('\n')}
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target
+`
+}
+
+function systemdUnitPath(host: ServiceHost, env: NodeJS.ProcessEnv): string {
+  const configHome = env.XDG_CONFIG_HOME === undefined || env.XDG_CONFIG_HOME === '' ? join(host.home, '.config') : env.XDG_CONFIG_HOME
+  return join(configHome, 'systemd', 'user', SYSTEMD_UNIT_NAME)
+}
+
 function plistPath(home: string): string {
   return join(home, 'Library', 'LaunchAgents', `${SERVICE_LABEL}.plist`)
 }
@@ -114,8 +146,38 @@ function assertCompiledBinary(entryPath: string): void {
 }
 
 function unsupportedPlatform(): CliError {
-  return new CliError('A instalação do serviço só é suportada no macOS e no Windows.')
+  return new CliError('A instalação do serviço só é suportada no macOS, no Linux e no Windows.')
 }
+
+const SYSTEMD_UNAVAILABLE =
+  'O systemd do usuário não está disponível. No WSL, ative-o com "[boot]" e "systemd=true" em /etc/wsl.conf e rode "wsl --shutdown" no Windows; ou deixe "agentlink watch" aberto num terminal.'
+
+async function systemdUserIsRunning(host: ServiceHost): Promise<boolean> {
+  try {
+    return (await host.exec('systemctl', ['--user', 'show-environment'])).code === 0
+  } catch {
+    return false
+  }
+}
+
+async function installSystemdUnit(deps: Deps, host: ServiceHost): Promise<void> {
+  if (!(await systemdUserIsRunning(host))) throw new CliError(SYSTEMD_UNAVAILABLE)
+  const path = systemdUnitPath(host, deps.env)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, systemdUnit(host.executablePath, serviceEnvironment(deps.env)))
+  await runChecked(host, 'systemctl', ['--user', 'daemon-reload'])
+  await runChecked(host, 'systemctl', ['--user', 'enable', SYSTEMD_UNIT_NAME])
+  await runChecked(host, 'systemctl', ['--user', 'restart', SYSTEMD_UNIT_NAME])
+}
+
+async function uninstallSystemdUnit(deps: Deps, host: ServiceHost): Promise<void> {
+  const path = systemdUnitPath(host, deps.env)
+  if (await systemdUserIsRunning(host)) await host.exec('systemctl', ['--user', 'disable', '--now', SYSTEMD_UNIT_NAME])
+  if (existsSync(path)) rmSync(path)
+  if (await systemdUserIsRunning(host)) await host.exec('systemctl', ['--user', 'daemon-reload'])
+}
+
+type ServiceManager = { install(deps: Deps, host: ServiceHost): Promise<void>; uninstall(deps: Deps, host: ServiceHost): Promise<void> }
 
 async function runChecked(host: ServiceHost, command: string, args: string[]): Promise<void> {
   const result = await host.exec(command, args)
@@ -153,23 +215,37 @@ async function installScheduledTask(deps: Deps, host: ServiceHost): Promise<void
   await runChecked(host, 'schtasks', ['/Run', '/TN', SCHEDULED_TASK_NAME])
 }
 
+async function uninstallLaunchAgent(_deps: Deps, host: ServiceHost): Promise<void> {
+  await host.exec('launchctl', ['bootout', `gui/${host.uid}/${SERVICE_LABEL}`])
+  const path = plistPath(host.home)
+  if (existsSync(path)) rmSync(path)
+}
+
+async function uninstallScheduledTask(_deps: Deps, host: ServiceHost): Promise<void> {
+  await host.exec('schtasks', ['/Delete', '/TN', SCHEDULED_TASK_NAME, '/F'])
+}
+
+const SERVICE_MANAGERS: Partial<Record<NodeJS.Platform, ServiceManager>> = {
+  darwin: { install: installLaunchAgent, uninstall: uninstallLaunchAgent },
+  linux: { install: installSystemdUnit, uninstall: uninstallSystemdUnit },
+  win32: { install: installScheduledTask, uninstall: uninstallScheduledTask },
+}
+
+function serviceManagerFor(platform: NodeJS.Platform): ServiceManager {
+  const manager = SERVICE_MANAGERS[platform]
+  if (manager === undefined) throw unsupportedPlatform()
+  return manager
+}
+
 export async function installService(deps: Deps, host: ServiceHost = defaultServiceHost()): Promise<void> {
-  if (host.platform !== 'darwin' && host.platform !== 'win32') throw unsupportedPlatform()
+  const manager = serviceManagerFor(host.platform)
   assertCompiledBinary(host.entryPath)
-  if (host.platform === 'darwin') await installLaunchAgent(deps, host)
-  else await installScheduledTask(deps, host)
+  await manager.install(deps, host)
   deps.stdout('Serviço instalado: o agentlink watch iniciará a cada login.')
   deps.stdout('Se instalar o gh ou o claude em outro lugar depois, rode "agentlink service install" de novo.')
 }
 
 export async function uninstallService(deps: Deps, host: ServiceHost = defaultServiceHost()): Promise<void> {
-  if (host.platform !== 'darwin' && host.platform !== 'win32') throw unsupportedPlatform()
-  if (host.platform === 'darwin') {
-    await host.exec('launchctl', ['bootout', `gui/${host.uid}/${SERVICE_LABEL}`])
-    const path = plistPath(host.home)
-    if (existsSync(path)) rmSync(path)
-  } else {
-    await host.exec('schtasks', ['/Delete', '/TN', SCHEDULED_TASK_NAME, '/F'])
-  }
+  await serviceManagerFor(host.platform).uninstall(deps, host)
   deps.stdout('Serviço removido.')
 }

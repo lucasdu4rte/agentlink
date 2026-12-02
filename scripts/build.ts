@@ -12,6 +12,8 @@ export interface BuildTarget {
 export const TARGETS: BuildTarget[] = [
   { bunTarget: 'bun-darwin-arm64', outfile: 'agentlink-darwin-arm64' },
   { bunTarget: 'bun-darwin-x64', outfile: 'agentlink-darwin-x64' },
+  { bunTarget: 'bun-linux-x64', outfile: 'agentlink-linux-x64' },
+  { bunTarget: 'bun-linux-arm64', outfile: 'agentlink-linux-arm64' },
   { bunTarget: 'bun-windows-x64', outfile: 'agentlink-windows-x64.exe' },
 ]
 

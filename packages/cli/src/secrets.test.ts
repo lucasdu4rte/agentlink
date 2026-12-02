@@ -76,3 +76,10 @@ test('two processes creating the storage key at the same time end up using the s
   expect(first).toEqual(second)
   expect(await loadOrCreateStorageKey(store)).toEqual(first)
 })
+
+test('Linux keeps secrets in the private file by default, since WSL and servers have no keyring', async () => {
+  await createSecretStore({ AGENTLINK_HOME: dir }, 'linux').set('token', 'value')
+
+  expect(statSync(join(dir, 'secrets.json')).mode & 0o777).toBe(0o600)
+  expect(await fileStore().get('token')).toBe('value')
+})

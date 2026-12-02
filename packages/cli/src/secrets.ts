@@ -58,8 +58,14 @@ class FileSecretStore implements SecretStore {
   }
 }
 
-export function createSecretStore(env: NodeJS.ProcessEnv = process.env): SecretStore {
-  if (env.AGENTLINK_SECRET_STORE === 'file') return new FileSecretStore(join(dataDir(env), 'secrets.json'))
+function usesFileStore(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): boolean {
+  if (env.AGENTLINK_SECRET_STORE === 'file') return true
+  if (env.AGENTLINK_SECRET_STORE === 'keychain') return false
+  return platform === 'linux'
+}
+
+export function createSecretStore(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): SecretStore {
+  if (usesFileStore(env, platform)) return new FileSecretStore(join(dataDir(env, platform), 'secrets.json'))
   return new KeychainSecretStore()
 }
 
