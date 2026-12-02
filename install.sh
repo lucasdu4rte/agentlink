@@ -26,18 +26,19 @@ detect_arch() {
   esac
 }
 
-command -v gh >/dev/null 2>&1 || fail "o GitHub CLI (gh) é necessário: https://cli.github.com"
-gh auth status >/dev/null 2>&1 || fail "o gh não está autenticado. Rode: gh auth login"
+command -v curl >/dev/null 2>&1 || fail "o curl é necessário para baixar o agentlink"
 
 asset="agentlink-$(detect_os)-$(detect_arch)"
 download_dir="$(mktemp -d)"
 trap 'rm -rf "$download_dir"' EXIT
 
 if [ -n "$VERSION" ]; then
-  gh release download "$VERSION" --repo "$REPO" --pattern "$asset" --dir "$download_dir"
+  url="https://github.com/$REPO/releases/download/$VERSION/$asset"
 else
-  gh release download --repo "$REPO" --pattern "$asset" --dir "$download_dir"
+  url="https://github.com/$REPO/releases/latest/download/$asset"
 fi
+
+curl -fL --proto '=https' --tlsv1.2 --progress-bar -o "$download_dir/$asset" "$url" || fail "não foi possível baixar $url"
 
 mkdir -p "$INSTALL_DIR"
 chmod +x "$download_dir/$asset"

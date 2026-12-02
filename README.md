@@ -28,10 +28,10 @@ Anote a URL publicada (`https://agentlink-relay.<conta>.workers.dev`). Entregue 
 
 ## Instalação
 
-No macOS, no Linux e no WSL, com o `gh` autenticado numa conta que tenha acesso a este repositório:
+No macOS, no Linux e no WSL:
 
 ```sh
-gh api repos/lucasdu4rte/agentlink/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
+curl -fsSL https://raw.githubusercontent.com/lucasdu4rte/agentlink/main/install.sh | sh
 ```
 
 O instalador baixa o binário da última release para `~/.local/bin/agentlink`. `AGENTLINK_VERSION=v0.1.0` fixa uma versão e `AGENTLINK_INSTALL_DIR` troca a pasta. Rodar de novo atualiza.
