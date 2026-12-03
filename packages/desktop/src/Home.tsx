@@ -32,6 +32,7 @@ type Filter = 'all' | 'in' | 'out' | 'waiting'
 const HISTORY_EVERY_MS = 4000
 const STATUS_EVERY_MS = 15000
 const INBOX_EVERY_MS = 15000
+const IS_MAC = navigator.userAgent.includes('Mac')
 const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/
 
 function usePolling(task: () => Promise<void>, everyMs: number) {
@@ -238,7 +239,7 @@ function Header({ status, watching, onRefresh, onStartService }: { status: Ready
   }
   const { connection } = status
   return (
-    <header data-tauri-drag-region className="flex h-13 shrink-0 items-center gap-2.5 border-b border-line bg-panel pr-3 pl-22">
+    <header data-tauri-drag-region className={`flex h-13 shrink-0 items-center gap-2.5 border-b border-line bg-panel pr-3 ${IS_MAC ? 'pl-22' : 'pl-4'}`}>
       <Link2 size={18} className="pointer-events-none text-accent" />
       <span className="pointer-events-none font-bold">agentlink</span>
       <span className="pointer-events-none font-mono text-[13px] text-sub">@{status.handle}</span>

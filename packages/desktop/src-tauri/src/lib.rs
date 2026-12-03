@@ -14,12 +14,25 @@ const CLI_FILE: &str = "agentlink.exe";
 #[cfg(not(windows))]
 const CLI_FILE: &str = "agentlink";
 
+const WSL_CLI: &str = "$HOME/.local/bin/agentlink";
+const INSTALL_SCRIPT_URL: &str = "https://raw.githubusercontent.com/lucasdu4rte/agentlink/main/install.sh";
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Backend {
+    Local,
+    Wsl,
+}
+
 #[derive(Default)]
 struct Streams(Mutex<HashMap<String, oneshot::Sender<()>>>);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CliLocation {
+    backend: Backend,
     installed: Option<String>,
     bundled: Option<String>,
     install_target: String,
@@ -39,10 +52,17 @@ enum StreamLine {
     Stderr(String),
 }
 
+fn hide_window(command: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 fn home() -> PathBuf {
-    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-        .map(PathBuf::from)
-        .unwrap_or_default()
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default()
 }
 
 fn install_target() -> PathBuf {
@@ -59,6 +79,42 @@ fn bundled_cli() -> Option<PathBuf> {
     candidate.is_file().then_some(candidate)
 }
 
+fn wsl_succeeds(script: &str) -> bool {
+    hide_window(std::process::Command::new("wsl.exe").args(["--exec", "sh", "-lc", script]))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+fn detect_backend() -> Backend {
+    match std::env::var("AGENTLINK_BACKEND").as_deref() {
+        Ok("wsl") => return Backend::Wsl,
+        Ok("local") => return Backend::Local,
+        _ => {}
+    }
+    if !cfg!(windows) {
+        return Backend::Local;
+    }
+    if wsl_succeeds(&format!("test -x \"{WSL_CLI}\"")) {
+        return Backend::Wsl;
+    }
+    if install_target().is_file() {
+        return Backend::Local;
+    }
+    if wsl_succeeds("command -v curl >/dev/null") {
+        return Backend::Wsl;
+    }
+    Backend::Local
+}
+
+fn backend() -> Backend {
+    static BACKEND: OnceLock<Backend> = OnceLock::new();
+    *BACKEND.get_or_init(detect_backend)
+}
+
 fn login_shell_path() -> Option<String> {
     if cfg!(windows) {
         return None;
@@ -73,10 +129,9 @@ fn child_path() -> &'static str {
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| {
         let separator = if cfg!(windows) { ";" } else { ":" };
-        let home = home();
         let mut entries: Vec<String> = vec![install_target().parent().unwrap_or(Path::new("")).display().to_string()];
         if !cfg!(windows) {
-            entries.push(home.join(".bun").join("bin").display().to_string());
+            entries.push(home().join(".bun").join("bin").display().to_string());
             entries.push("/opt/homebrew/bin".into());
             entries.push("/usr/local/bin".into());
         }
@@ -95,7 +150,7 @@ fn find_on_path(path: &str) -> Option<PathBuf> {
     path.split(separator).map(|dir| Path::new(dir).join(CLI_FILE)).find(|candidate| candidate.is_file())
 }
 
-fn resolve_cli() -> Option<PathBuf> {
+fn resolve_local_cli() -> Option<PathBuf> {
     if let Some(explicit) = std::env::var_os("AGENTLINK_CLI") {
         return Some(PathBuf::from(explicit));
     }
@@ -106,28 +161,68 @@ fn resolve_cli() -> Option<PathBuf> {
     find_on_path(child_path()).or_else(bundled_cli)
 }
 
-fn command_for(args: &[String], env: &HashMap<String, String>) -> Result<Command, String> {
-    let cli = resolve_cli().ok_or("O agentlink não está instalado.")?;
+fn wsl_command(args: &[String], env: &HashMap<String, String>) -> Command {
+    let mut command = Command::new("wsl.exe");
+    command.args(["--exec", "sh", "-lc", &format!("exec \"{WSL_CLI}\" \"$@\""), "agentlink"]).args(args);
+    let mut shared: Vec<String> = std::env::var("WSLENV").ok().filter(|value| !value.is_empty()).into_iter().collect();
+    for name in env.keys().chain(std::iter::once(&"NO_COLOR".to_string())) {
+        shared.push(format!("{name}/u"));
+    }
+    command.envs(env).env("NO_COLOR", "1").env("WSLENV", shared.join(":"));
+    command
+}
+
+fn local_command(args: &[String], env: &HashMap<String, String>) -> Result<Command, String> {
+    let cli = resolve_local_cli().ok_or("O agentlink não está instalado.")?;
     let mut command = Command::new(cli);
-    command.args(args).envs(env).env("PATH", child_path()).env("NO_COLOR", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    command.args(args).envs(env).env("PATH", child_path()).env("NO_COLOR", "1");
+    Ok(command)
+}
+
+fn command_for(args: &[String], env: &HashMap<String, String>) -> Result<Command, String> {
+    let mut command = match backend() {
+        Backend::Wsl => wsl_command(args, env),
+        Backend::Local => local_command(args, env)?,
+    };
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     #[cfg(windows)]
-    command.creation_flags(0x0800_0000);
+    command.creation_flags(CREATE_NO_WINDOW);
     Ok(command)
 }
 
 #[tauri::command]
-fn locate_cli() -> CliLocation {
-    let target = install_target();
-    let installed = resolve_cli().filter(|path| Some(path) != bundled_cli().as_ref());
+async fn locate_cli() -> CliLocation {
+    tauri::async_runtime::spawn_blocking(find_cli).await.unwrap_or_else(|_| CliLocation { backend: Backend::Local, installed: None, bundled: None, install_target: String::new() })
+}
+
+fn find_cli() -> CliLocation {
+    if backend() == Backend::Wsl {
+        let installed = wsl_succeeds(&format!("test -x \"{WSL_CLI}\"")).then(|| "WSL: ~/.local/bin/agentlink".to_string());
+        return CliLocation { backend: Backend::Wsl, installed, bundled: None, install_target: "WSL: ~/.local/bin/agentlink".into() };
+    }
+    let installed = resolve_local_cli().filter(|path| Some(path) != bundled_cli().as_ref());
     CliLocation {
+        backend: Backend::Local,
         installed: installed.map(|path| path.display().to_string()),
         bundled: bundled_cli().map(|path| path.display().to_string()),
-        install_target: target.display().to_string(),
+        install_target: install_target().display().to_string(),
     }
 }
 
-#[tauri::command]
-fn install_cli() -> Result<String, String> {
+async fn install_in_wsl() -> Result<String, String> {
+    let script = format!("curl -fsSL '{INSTALL_SCRIPT_URL}' | sh");
+    let mut command = Command::new("wsl.exe");
+    command.args(["--exec", "sh", "-lc", &script]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+    let output = command.output().await.map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok("WSL: ~/.local/bin/agentlink".into())
+}
+
+fn copy_bundled_cli() -> Result<String, String> {
     let source = bundled_cli().ok_or("Este app não traz o CLI embutido.")?;
     let target = install_target();
     let dir = target.parent().ok_or("Destino inválido.")?;
@@ -141,6 +236,14 @@ fn install_cli() -> Result<String, String> {
     }
     std::fs::rename(&staging, &target).map_err(|error| error.to_string())?;
     Ok(target.display().to_string())
+}
+
+#[tauri::command]
+async fn install_cli() -> Result<String, String> {
+    match backend() {
+        Backend::Wsl => install_in_wsl().await,
+        Backend::Local => copy_bundled_cli(),
+    }
 }
 
 #[tauri::command]
@@ -200,17 +303,29 @@ fn cli_cancel(id: String, streams: State<'_, Streams>) {
     }
 }
 
-#[tauri::command]
-fn watch_running() -> bool {
-    if cfg!(windows) {
-        return false;
-    }
-    std::process::Command::new("pgrep")
-        .args(["-f", "agentlink watch"])
-        .stdout(Stdio::null())
-        .status()
-        .map(|status| status.success())
+const NATIVE_WATCH_QUERY: &str = "@(Get-CimInstance Win32_Process -Filter \"Name='agentlink.exe'\" | Where-Object { $_.CommandLine -match '\\swatch\\s*$' }).Count";
+
+fn native_windows_watch_running() -> bool {
+    hide_window(std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", NATIVE_WATCH_QUERY]))
+        .stdin(Stdio::null())
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().parse::<u32>().unwrap_or(0) > 0)
         .unwrap_or(false)
+}
+
+#[tauri::command]
+async fn watch_running() -> bool {
+    tauri::async_runtime::spawn_blocking(|| {
+        if backend() == Backend::Wsl {
+            return wsl_succeeds("pgrep -f 'agentlink watch' >/dev/null");
+        }
+        if cfg!(windows) {
+            return native_windows_watch_running();
+        }
+        std::process::Command::new("pgrep").args(["-f", "agentlink watch"]).stdout(Stdio::null()).status().map(|status| status.success()).unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false)
 }
 
 #[tauri::command]
@@ -227,7 +342,7 @@ fn open_external(url: String) -> Result<(), String> {
     } else {
         std::process::Command::new("xdg-open")
     };
-    command.arg(url).spawn().map(|_| ()).map_err(|error| error.to_string())
+    hide_window(command.arg(url)).spawn().map(|_| ()).map_err(|error| error.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

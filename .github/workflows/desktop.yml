@@ -1,0 +1,54 @@
+name: desktop
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach the installers to
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            bundle: nsis
+            source: packages/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+            asset: agentlink-desktop-windows-x64-setup.exe
+          - os: macos-latest
+            bundle: dmg
+            source: packages/desktop/src-tauri/target/release/bundle/dmg/*.dmg
+            asset: agentlink-desktop-macos-arm64.dmg
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/desktop/src-tauri
+      - run: bun install --frozen-lockfile
+      - run: bun run sidecar
+        working-directory: packages/desktop
+      - run: bunx tauri build --bundles ${{ matrix.bundle }}
+        working-directory: packages/desktop
+      - run: |
+          cp ${{ matrix.source }} "${{ matrix.asset }}"
+          gh release upload "$TAG" "${{ matrix.asset }}" --clobber

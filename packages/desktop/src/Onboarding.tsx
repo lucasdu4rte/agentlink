@@ -75,6 +75,8 @@ function CliStep({ location, cli, onNext }: { location: CliLocation; cli: CliSta
   const toast = useToast()
   const [busy, setBusy] = useState(false)
   const outdated = cli === 'outdated'
+  const inWsl = location.backend === 'wsl'
+  const canInstall = inWsl || location.bundled !== null
 
   const install = async () => {
     setBusy(true)
@@ -98,13 +100,14 @@ function CliStep({ location, cli, onNext }: { location: CliLocation; cli: CliSta
           <h2 className="font-semibold">{outdated ? 'Atualizar o CLI' : 'Instalar o CLI'}</h2>
           <p className="text-[13px] text-sub">
             {outdated
-              ? 'O agentlink instalado é antigo e não conversa com o app. A versão que vem no app substitui o arquivo; suas chaves e pares continuam.'
+              ? 'O agentlink instalado é antigo e não conversa com o app. A versão nova substitui o arquivo; suas chaves e pares continuam.'
               : 'O app usa o CLI agentlink, que também fica disponível no terminal e para os agentes.'}
+            {inWsl ? ' Ele fica dentro do WSL, junto dos seus agentes, e é baixado da última versão publicada.' : ''}
           </p>
         </div>
       </div>
       <div className="rounded-xl bg-muted px-3 py-2 font-mono text-xs break-all text-sub">{location.installTarget}</div>
-      {location.bundled === null ? (
+      {!canInstall ? (
         <p className="text-[13px] text-bad">Esta build do app não traz o CLI embutido. Instale pelo terminal com o install.sh e reabra o app.</p>
       ) : (
         <Button busy={busy} onClick={install} icon={outdated ? <RefreshCw size={15} /> : <Download size={15} />}>
@@ -144,7 +147,7 @@ function IdentityStep({ onNext }: { onNext(): void }) {
         </span>
         <div className="flex flex-col gap-1">
           <h2 className="font-semibold">Registrar este computador</h2>
-          <p className="text-[13px] text-sub">As chaves ficam no Keychain deste Mac. O relay só vê mensagens cifradas.</p>
+          <p className="text-[13px] text-sub">As chaves ficam guardadas só neste computador. O relay só vê mensagens cifradas.</p>
         </div>
       </div>
       <Field label="Apelido" placeholder="lucas" value={handle} onChange={(event) => setHandle(event.target.value.toLowerCase())} hint="Letras minúsculas, números e hífens." autoFocus />

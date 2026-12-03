@@ -59,6 +59,15 @@ Requisitos na máquina: [`gh`](https://cli.github.com) autenticado com a conta q
 agentlink skill install
 ```
 
+## App desktop
+
+`packages/desktop` é um app Tauri que comanda o CLI: configuração inicial, pareamento, pedidos de revisão e mensagens ao vivo. Os instaladores saem em cada release:
+
+- Windows: `agentlink-desktop-windows-x64-setup.exe`. Instala só para o usuário, sem administrador. Se o WSL tiver o agentlink em `~/.local/bin` (ou se o Windows não tiver o CLI instalado), o app usa o CLI de dentro do WSL e, se faltar, instala por lá com o `install.sh`. `AGENTLINK_BACKEND=wsl` ou `local` força a escolha.
+- macOS: `agentlink-desktop-macos-arm64.dmg`. Sem assinatura: na primeira vez, abra com clique direito → Abrir.
+
+Desenvolvimento: `cd packages/desktop && bun run sidecar && bunx tauri dev`.
+
 ## Primeiros passos
 
 ```sh

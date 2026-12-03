@@ -7,6 +7,7 @@ export interface CliResult {
 }
 
 export interface CliLocation {
+  backend: 'local' | 'wsl'
   installed: string | null
   bundled: string | null
   installTarget: string
