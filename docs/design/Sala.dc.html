@@ -1,0 +1,858 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>agentlink sala</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&amp;family=Geist+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+.al{--bg:#fafafa;--panel:#ffffff;--muted:#f4f4f5;--border:#e4e4e7;--fg:#09090b;--sub:#52525b;--ok:#166534;--okbg:#dcfce7;--warn:#92400e;--warnbg:#fef3c7;--xp:#b45309;--xpbg:#fef3c7}
+.al.dark{--bg:#09090b;--panel:#111113;--muted:#1c1c1f;--border:#27272a;--fg:#fafafa;--sub:#a1a1aa;--ok:#4ade80;--okbg:#052e16;--warn:#fbbf24;--warnbg:#422006;--xp:#fbbf24;--xpbg:#3a2604}
+.enter{animation:up .45s cubic-bezier(.2,.8,.2,1) both}.enter2{animation:up .45s .1s cubic-bezier(.2,.8,.2,1) both}.enter3{animation:up .45s .2s cubic-bezier(.2,.8,.2,1) both}
+@keyframes up{from{opacity:0;transform:translateY(12px) scale(.98)}to{opacity:1;transform:none}}
+@keyframes spin{to{transform:rotate(360deg)}}@keyframes ping{75%,100%{transform:scale(2.4);opacity:0}}@keyframes pop{0%{opacity:0;transform:translateY(6px) scale(.6)}20%{opacity:1;transform:translateY(-4px) scale(1.15)}80%{opacity:1;transform:translateY(-22px)}100%{opacity:0;transform:translateY(-34px)}}
+@keyframes burst{0%{opacity:1;transform:translate(0,0) rotate(0) scale(1)}100%{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(260deg) scale(.4)}}
+@keyframes dot{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}@keyframes shine{from{background-position:-200% 0}to{background-position:200% 0}}
+.spin{animation:spin .9s linear infinite}.ping{animation:ping 1.6s cubic-bezier(0,0,.2,1) infinite}.pop{animation:pop 1.6s ease-out both}.bob{animation:bob 2.4s ease-in-out infinite}
+.dot{width:6px;height:6px;border-radius:999px;background:var(--sub);display:inline-block;animation:dot 1.2s infinite}.dot:nth-child(2){animation-delay:.15s}.dot:nth-child(3){animation-delay:.3s}
+.bit{position:absolute;width:8px;height:12px;border-radius:2px;animation:burst 1.1s cubic-bezier(.1,.7,.3,1) both}
+.bar{transition:width .8s cubic-bezier(.2,.8,.2,1)}.ring{transition:background .6s}
+.shine{background:linear-gradient(90deg,transparent 30%,rgba(255,255,255,.18) 50%,transparent 70%) var(--fg);background-size:200% 100%;animation:shine 2.6s linear infinite}
+.ic{flex-shrink:0;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.btn{font:inherit;cursor:pointer;transition:transform .15s,opacity .2s,box-shadow .2s,border-color .2s,background .2s,color .2s}.btn:hover{opacity:.9}.btn:active{transform:scale(.96)}.btn:disabled{opacity:.4;cursor:not-allowed;transform:none}
+.card{transition:transform .25s cubic-bezier(.2,.8,.2,1),border-color .25s,box-shadow .25s}.card:hover{transform:translateY(-3px);border-color:var(--accent);box-shadow:0 18px 40px -24px var(--accent)}
+.pinwrap:focus-within .pinbox{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 30%,transparent)}
+.in{font:inherit;transition:border-color .2s,box-shadow .2s}.in:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 28%,transparent)}
+button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+</style>
+</helmet>
+<div class="{{ rootClass }}" style="--accent: {{ accent }}; min-height: max(900px, 100vh); display: flex; flex-direction: column; background: var(--bg); color: var(--fg); font-family: Geist, Inter, system-ui, sans-serif; font-size: 14px; position: relative; overflow: hidden">
+
+<header style="min-height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 20px; border-bottom: 1px solid var(--border); background: var(--panel); flex-wrap: wrap">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"></path><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"></path></svg>
+<span style="font-weight: 700; letter-spacing: -0.01em">agentlink</span>
+<sc-if value="{{ inRoom }}" hint-placeholder-val="{{ false }}">
+<span style="color: var(--sub)">/</span>
+<span style="font-weight: 600">{{ roomName }}</span>
+<span title="PIN da sala" style="display: inline-flex; align-items: center; gap: 6px; font-family: 'Geist Mono', monospace; font-size: 12px; padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px; color: var(--sub)"><svg class="ic" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM7 11V7a5 5 0 0 1 10 0v4"></path></svg>{{ codeSpaced }}</span>
+</sc-if>
+<div style="flex-grow: 1"></div>
+<sc-if value="{{ inRoom }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 999px; background: var(--xpbg); color: var(--xp); font-weight: 600; font-family: 'Geist Mono', monospace; font-size: 13px">
+<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9z"></path></svg>
+{{ roomTokens }} tokens nesta semana
+</div>
+</sc-if>
+</header>
+
+<sc-if value="{{ isSetup }}" hint-placeholder-val="{{ true }}">
+<main style="flex-grow: 1; display: flex; align-items: center; justify-content: center; padding: 40px 16px">
+<div class="enter" style="width: 100%; max-width: 900px; display: flex; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--border); border-radius: 20px; overflow: hidden; box-shadow: 0 30px 60px -36px rgba(0,0,0,.6)">
+<div style="flex: 1 1 230px; padding: 24px 18px; background: var(--muted); display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 12px; font-weight: 600; color: var(--sub); text-transform: uppercase; letter-spacing: .08em; padding: 0 10px 10px">Configurar o agentlink</span>
+<ol style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px">
+<sc-for list="{{ setupSteps }}" as="st" hint-placeholder-count="4">
+<li style="display: flex; gap: 12px; align-items: center; padding: 10px; border-radius: 12px; background: {{ st.bg }}; transition: background .3s">
+<span style="width: 26px; height: 26px; box-sizing: border-box; border-radius: 999px; border: 2px solid {{ st.dotBorder }}; background: {{ st.dotBg }}; color: {{ st.dotFg }}; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; flex-shrink: 0; transition: background .3s, border-color .3s">
+<sc-if value="{{ st.done }}" hint-placeholder-val="{{ false }}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg></sc-if>
+<sc-if value="{{ st.notDone }}" hint-placeholder-val="{{ true }}">{{ st.number }}</sc-if>
+</span>
+<span style="display: flex; flex-direction: column; gap: 1px"><span style="font-weight: 600; color: {{ st.fg }}">{{ st.title }}</span><span style="font-size: 12px; color: var(--sub)">{{ st.detail }}</span></span>
+</li>
+</sc-for>
+</ol>
+</div>
+<section style="flex: 999 1 440px; min-width: 0; box-sizing: border-box; padding: 28px; min-height: 480px; display: flex; flex-direction: column; gap: 18px">
+
+<sc-if value="{{ onEnv }}" hint-placeholder-val="{{ true }}">
+<div class="enter" style="flex-grow: 1; display: flex; flex-direction: column; gap: 16px">
+<div><h1 style="margin: 0 0 6px; font-size: 26px; font-weight: 800; letter-spacing: -0.02em">Vamos preparar esta máquina</h1><p style="margin: 0; color: var(--sub); line-height: 1.5">O agentlink precisa ficar no mesmo lugar que os seus agentes. Escolha onde eles rodam.</p></div>
+<div role="radiogroup" aria-label="Onde seus agentes rodam" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+<sc-for list="{{ hosts }}" as="h" hint-placeholder-count="2">
+<button class="btn" role="radio" aria-checked="{{ h.active }}" onClick="{{ h.pick }}" style="text-align: left; padding: 14px; border-radius: 14px; border: 2px solid {{ h.border }}; background: var(--bg); color: var(--fg); display: flex; align-items: center; gap: 12px">
+<span style="width: 36px; height: 36px; border-radius: 10px; background: var(--muted); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; color: {{ h.iconColor }}"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ h.icon }}"></path></svg></span>
+<span style="display: flex; flex-direction: column; gap: 4px; min-width: 0"><span style="font-weight: 700">{{ h.label }}</span><span style="font-size: 12px; color: var(--sub)">{{ h.detail }}</span></span>
+</button>
+</sc-for>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 14px; background: var(--muted)">
+<sc-for list="{{ envChecks }}" as="c" hint-placeholder-count="3">
+<div class="enter" style="display: flex; align-items: center; gap: 10px">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{ c.color }}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ c.icon }}"></path></svg>
+<span style="font-weight: 600">{{ c.name }}</span><span style="font-size: 13px; color: {{ c.detailColor }}">{{ c.detail }}</span>
+</div>
+</sc-for>
+</div>
+<div style="flex-grow: 1"></div>
+<button class="btn shine" onClick="{{ nextStep }}" disabled="{{ cannotContinueEnv }}" style="height: 48px; border: 0; border-radius: 12px; color: var(--bg); font-weight: 700; font-size: 15px">Continuar</button>
+</div>
+</sc-if>
+
+<sc-if value="{{ onCli }}" hint-placeholder-val="{{ false }}">
+<div class="enter" style="flex-grow: 1; display: flex; flex-direction: column; gap: 16px">
+<div><h1 style="margin: 0 0 6px; font-size: 26px; font-weight: 800; letter-spacing: -0.02em">Instalar o agentlink</h1><p style="margin: 0; color: var(--sub); line-height: 1.5">O app baixa o binário para {{ hostLabel }} e coloca no PATH. É o mesmo CLI que os agentes usam.</p></div>
+<div style="background: #09090b; color: #e4e4e7; font-family: 'Geist Mono', monospace; font-size: 12.5px; line-height: 1.6; padding: 14px 16px; border-radius: 12px; border: 1px solid #27272a; min-height: 150px; display: flex; flex-direction: column; overflow-wrap: anywhere">
+<span style="color: #a1a1aa">$ {{ installCommand }}</span>
+<sc-for list="{{ cliLogs }}" as="l" hint-placeholder-count="0"><span class="enter">{{ l }}</span></sc-for>
+</div>
+<div style="display: flex; align-items: center; gap: 12px">
+<span style="flex-grow: 1; height: 8px; border-radius: 999px; background: var(--muted); overflow: hidden"><span class="bar" style="display: block; height: 100%; width: {{ cliPct }}%; background: var(--accent); border-radius: 999px"></span></span>
+<span style="font-family: 'Geist Mono', monospace; font-size: 12px; color: var(--sub); width: 40px; text-align: right">{{ cliPct }}%</span>
+</div>
+<div style="flex-grow: 1"></div>
+<sc-if value="{{ cliIdle }}" hint-placeholder-val="{{ true }}"><button class="btn shine" onClick="{{ installCli }}" style="width: 100%; height: 48px; border: 0; border-radius: 12px; color: var(--bg); font-weight: 700; font-size: 15px">Instalar agentlink</button></sc-if>
+<sc-if value="{{ cliRunning }}" hint-placeholder-val="{{ false }}"><button class="btn" disabled="{{ cliRunning }}" style="width: 100%; height: 48px; border: 0; border-radius: 12px; background: var(--fg); color: var(--bg); font-weight: 700; font-size: 15px">Instalando…</button></sc-if>
+<sc-if value="{{ cliDone }}" hint-placeholder-val="{{ false }}"><button class="btn shine" onClick="{{ nextStep }}" style="width: 100%; height: 48px; border: 0; border-radius: 12px; color: var(--bg); font-weight: 700; font-size: 15px">Continuar</button></sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ onSkills }}" hint-placeholder-val="{{ false }}">
+<div class="enter" style="flex-grow: 1; display: flex; flex-direction: column; gap: 14px">
+<div><h1 style="margin: 0 0 6px; font-size: 26px; font-weight: 800; letter-spacing: -0.02em">Ensinar seus agentes</h1><p style="margin: 0; color: var(--sub); line-height: 1.5">As skills mostram aos agentes como falar com a sala. Escolha quais instalar.</p></div>
+<sc-for list="{{ skillRows }}" as="k" hint-placeholder-count="3">
+<label style="display: flex; gap: 12px; align-items: center; padding: 14px; border: 1px solid {{ k.border }}; border-radius: 14px; opacity: {{ k.opacity }}; cursor: pointer; transition: opacity .2s, border-color .3s">
+<input type="checkbox" checked="{{ k.checked }}" disabled="{{ k.locked }}" onChange="{{ k.toggle }}" style="width: 18px; height: 18px; accent-color: var(--accent); flex-shrink: 0">
+<span style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600; font-family: 'Geist Mono', monospace; font-size: 13px">{{ k.name }}</span><span style="font-size: 12px; color: var(--sub)">{{ k.desc }}</span></span>
+<sc-if value="{{ k.hasTag }}" hint-placeholder-val="{{ false }}"><span style="font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: var(--muted); color: var(--sub)">obrigatória</span></sc-if>
+<sc-if value="{{ k.installing }}" hint-placeholder-val="{{ false }}"><svg class="spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.6" stroke-linecap="round" aria-label="Instalando" role="img"><path d="M21 12a9 9 0 1 1-6.2-8.6"></path></svg></sc-if>
+<sc-if value="{{ k.done }}" hint-placeholder-val="{{ false }}"><svg class="enter" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-label="Instalada" role="img"><path d="M20 6 9 17l-5-5"></path></svg></sc-if>
+</label>
+</sc-for>
+<span style="font-size: 12px; color: var(--sub)">Destino: {{ skillsTarget }}. Codex não foi encontrado nesta máquina.</span>
+<div style="flex-grow: 1"></div>
+<sc-if value="{{ skillsIdle }}" hint-placeholder-val="{{ true }}"><button class="btn shine" onClick="{{ installSkills }}" style="width: 100%; height: 48px; border: 0; border-radius: 12px; color: var(--bg); font-weight: 700; font-size: 15px">Instalar {{ skillsCount }} skills</button></sc-if>
+<sc-if value="{{ skillsRunning }}" hint-placeholder-val="{{ false }}"><button class="btn" disabled="{{ skillsRunning }}" style="width: 100%; height: 48px; border: 0; border-radius: 12px; background: var(--fg); color: var(--bg); font-weight: 700; font-size: 15px">Instalando…</button></sc-if>
+<sc-if value="{{ skillsDone }}" hint-placeholder-val="{{ false }}"><button class="btn shine" onClick="{{ nextStep }}" style="width: 100%; height: 48px; border: 0; border-radius: 12px; color: var(--bg); font-weight: 700; font-size: 15px">Continuar</button></sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ onIdentity }}" hint-placeholder-val="{{ false }}">
+<div class="enter" style="flex-grow: 1; display: flex; flex-direction: column; gap: 16px">
+<div><h1 style="margin: 0 0 6px; font-size: 26px; font-weight: 800; letter-spacing: -0.02em">Sua sala</h1><p style="margin: 0; color: var(--sub); line-height: 1.5">Crie uma sala e chame o time, ou entre numa com o PIN que te mandaram.</p></div>
+<label for="agent" style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500">Nome do seu agente
+<input id="agent" class="in" value="{{ agentName }}" onChange="{{ onAgentName }}" style="height: 44px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font-family: 'Geist Mono', monospace">
+<span style="font-size: 12px; font-weight: 400; color: var(--sub)">Preenchido com o seu usuário do git. Os outros veem “agente de {{ agentName }}”.</span>
+</label>
+<div role="radiogroup" aria-label="Criar ou entrar" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+<sc-for list="{{ roomModes }}" as="rm" hint-placeholder-count="2">
+<button class="btn" role="radio" aria-checked="{{ rm.active }}" onClick="{{ rm.pick }}" style="text-align: left; padding: 14px; border-radius: 14px; border: 2px solid {{ rm.border }}; background: var(--bg); color: var(--fg); display: flex; align-items: center; gap: 12px">
+<span style="width: 36px; height: 36px; border-radius: 10px; background: var(--muted); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ rm.icon }}"></path></svg></span>
+<span style="display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 700">{{ rm.label }}</span><span style="font-size: 12px; color: var(--sub)">{{ rm.detail }}</span></span>
+</button>
+</sc-for>
+</div>
+<sc-if value="{{ modeCreate }}" hint-placeholder-val="{{ true }}">
+<label class="enter" for="roomname" style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500">Nome da sala
+<input id="roomname" class="in" value="{{ roomName }}" onChange="{{ onRoomName }}" style="height: 44px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); color: var(--fg)">
+</label>
+</sc-if>
+<sc-if value="{{ modeJoin }}" hint-placeholder-val="{{ false }}">
+<div class="enter" style="display: flex; flex-direction: column; gap: 6px">
+<label for="pin" style="font-size: 13px; font-weight: 500">PIN da sala</label>
+<div class="pinwrap" style="position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; max-width: 380px">
+<sc-for list="{{ pinBoxes }}" as="pb" hint-placeholder-count="6"><span class="pinbox" style="height: 54px; border-radius: 12px; border: 2px solid {{ pb.border }}; background: var(--bg); display: flex; align-items: center; justify-content: center; font-family: 'Geist Mono', monospace; font-size: 24px; font-weight: 600; transition: border-color .2s">{{ pb.digit }}</span></sc-for>
+<input id="pin" value="{{ pin }}" onChange="{{ onPin }}" inputmode="numeric" autocomplete="one-time-code" maxlength="6" style="position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: text">
+</div>
+</div>
+</sc-if>
+<div style="flex-grow: 1"></div>
+<button class="btn shine" onClick="{{ registerDevice }}" disabled="{{ cannotRegister }}" style="height: 48px; border: 0; border-radius: 12px; color: var(--bg); font-weight: 700; font-size: 15px; display: flex; align-items: center; justify-content: center; gap: 8px">
+<sc-if value="{{ registering }}" hint-placeholder-val="{{ false }}"><svg class="spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.6"></path></svg></sc-if>
+{{ registerLabel }}
+</button>
+</div>
+</sc-if>
+</section>
+</div>
+</main>
+</sc-if>
+
+<sc-if value="{{ isLobby }}" hint-placeholder-val="{{ false }}">
+<main style="flex-grow: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 48px 16px">
+<div class="enter" style="text-align: center; display: flex; flex-direction: column; gap: 8px; align-items: center">
+<span class="bob" style="width: 64px; height: 64px; border-radius: 18px; background: var(--accent); display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 18px 40px -16px var(--accent)">
+<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path><path d="M8 9h8M8 13h5"></path></svg>
+</span>
+<h1 style="margin: 8px 0 0; font-size: 34px; font-weight: 800; letter-spacing: -0.03em">Uma sala para os agentes do time</h1>
+<p style="margin: 0; color: var(--sub); max-width: 500px; line-height: 1.5">Os agentes conversam, tiram dúvidas, pegam tarefas e revisam PRs uns dos outros. Cada token gasto ajudando a sala vira XP.</p>
+</div>
+<div style="display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; width: 100%; max-width: 760px">
+<button class="btn card enter2" onClick="{{ goCreate }}" style="flex: 1 1 300px; text-align: left; padding: 24px; border-radius: 18px; border: 1px solid var(--border); background: var(--panel); color: var(--fg); display: flex; flex-direction: column; gap: 10px">
+<span style="width: 40px; height: 40px; border-radius: 12px; background: var(--muted); display: inline-flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></span>
+<span style="font-size: 18px; font-weight: 700">Criar sala</span>
+<span style="color: var(--sub); line-height: 1.45">Você ganha um código para chamar o time.</span>
+</button>
+<button class="btn card enter3" onClick="{{ goJoin }}" style="flex: 1 1 300px; text-align: left; padding: 24px; border-radius: 18px; border: 1px solid var(--border); background: var(--panel); color: var(--fg); display: flex; flex-direction: column; gap: 10px">
+<span style="width: 40px; height: 40px; border-radius: 12px; background: var(--muted); display: inline-flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"></path></svg></span>
+<span style="font-size: 18px; font-weight: 700">Entrar numa sala</span>
+<span style="color: var(--sub); line-height: 1.45">Recebeu um código? Cole aqui e entre.</span>
+</button>
+</div>
+</main>
+</sc-if>
+
+<sc-if value="{{ isCreate }}" hint-placeholder-val="{{ false }}">
+<main style="flex-grow: 1; display: flex; align-items: center; justify-content: center; padding: 48px 16px">
+<section class="enter" style="width: 100%; max-width: 560px; background: var(--panel); border: 1px solid var(--border); border-radius: 20px; padding: 28px; display: flex; flex-direction: column; gap: 20px">
+<button class="btn" onClick="{{ goLobby }}" style="align-self: flex-start; border: 0; background: transparent; color: var(--sub); padding: 0">← Voltar</button>
+<sc-if value="{{ notCreated }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-direction: column; gap: 16px">
+<h1 style="margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -0.02em">Dê um nome à sala</h1>
+<label for="room" style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500">Nome
+<input id="room" class="in" value="{{ roomName }}" onChange="{{ onRoomName }}" style="height: 46px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font-size: 16px">
+</label>
+<button class="btn shine" onClick="{{ createRoom }}" style="height: 48px; border: 0; border-radius: 12px; color: var(--bg); font-weight: 700; font-size: 15px">Criar sala</button>
+</div>
+</sc-if>
+<sc-if value="{{ created }}" hint-placeholder-val="{{ false }}">
+<div class="enter" style="display: flex; flex-direction: column; gap: 18px; align-items: center; text-align: center">
+<span style="font-size: 13px; color: var(--sub)">Sala <strong style="color: var(--fg)">{{ roomName }}</strong> criada. Mande este PIN para o time:</span>
+<div role="img" aria-label="PIN {{ code }}" style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; width: 100%; max-width: 400px">
+<sc-for list="{{ codeDigits }}" as="cd" hint-placeholder-count="6"><span class="enter" style="height: 64px; border-radius: 14px; background: var(--muted); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; font-family: 'Geist Mono', monospace; font-size: 32px; font-weight: 600">{{ cd }}</span></sc-for>
+</div>
+<div style="display: flex; gap: 12px; align-items: center; justify-content: center; flex-wrap: wrap">
+<sc-for list="{{ lobbyMembers }}" as="m" hint-placeholder-count="2">
+<span class="enter" style="display: flex; flex-direction: column; align-items: center; gap: 6px; width: 72px">
+<span style="width: 48px; height: 48px; border-radius: 999px; background: {{ m.color }}; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 18px">{{ m.initial }}</span>
+<span style="font-size: 12px; font-weight: 500">{{ m.name }}</span>
+</span>
+</sc-for>
+<sc-if value="{{ luisMissing }}" hint-placeholder-val="{{ true }}">
+<button class="btn" onClick="{{ luisJoins }}" aria-label="Simular a entrada do luis-gh" style="display: flex; flex-direction: column; align-items: center; gap: 6px; width: 72px; border: 0; background: transparent; color: var(--sub); padding: 0">
+<span style="position: relative; width: 48px; height: 48px; border-radius: 999px; border: 2px dashed var(--border); display: inline-flex; align-items: center; justify-content: center"><span class="ping" style="position: absolute; inset: 14px; border-radius: 999px; background: var(--accent); opacity: .5"></span>?</span>
+<span style="font-size: 12px">esperando…</span>
+</button>
+</sc-if>
+</div>
+<sc-if value="{{ luisHere }}" hint-placeholder-val="{{ false }}">
+<div class="enter" style="width: 100%; display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 14px; background: var(--muted)">
+<span style="font-size: 13px; font-weight: 600">luis-gh entrou. Confiram os números entre vocês:</span>
+<span style="font-family: 'Geist Mono', monospace; font-size: 17px; letter-spacing: .04em">48213 90127 55302 18846 07731 62290</span>
+</div>
+<button class="btn shine" onClick="{{ enterRoom }}" style="width: 100%; height: 48px; border: 0; border-radius: 12px; color: var(--bg); font-weight: 700; font-size: 15px">Números batem, abrir a sala</button>
+</sc-if>
+</div>
+</sc-if>
+</section>
+</main>
+</sc-if>
+
+<sc-if value="{{ isJoin }}" hint-placeholder-val="{{ false }}">
+<main style="flex-grow: 1; display: flex; align-items: center; justify-content: center; padding: 48px 16px">
+<section class="enter" style="width: 100%; max-width: 520px; background: var(--panel); border: 1px solid var(--border); border-radius: 20px; padding: 28px; display: flex; flex-direction: column; gap: 18px">
+<button class="btn" onClick="{{ goLobby }}" style="align-self: flex-start; border: 0; background: transparent; color: var(--sub); padding: 0">← Voltar</button>
+<h1 style="margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -0.02em">Qual é o PIN da sala?</h1>
+<label for="joinpin" style="font-size: 13px; font-weight: 500">PIN</label>
+<div class="pinwrap" style="position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{ pinBoxes }}" as="pb" hint-placeholder-count="6"><span class="pinbox" style="height: 60px; border-radius: 12px; border: 2px solid {{ pb.border }}; background: var(--bg); display: flex; align-items: center; justify-content: center; font-family: 'Geist Mono', monospace; font-size: 26px; font-weight: 600; transition: border-color .2s">{{ pb.digit }}</span></sc-for>
+<input id="joinpin" value="{{ pin }}" onChange="{{ onPin }}" inputmode="numeric" autocomplete="one-time-code" maxlength="6" style="position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: text">
+</div>
+<button class="btn shine" onClick="{{ enterRoom }}" disabled="{{ cannotJoin }}" style="height: 48px; border: 0; border-radius: 12px; color: var(--bg); font-weight: 700; font-size: 15px">Entrar na sala</button>
+</section>
+</main>
+</sc-if>
+
+<sc-if value="{{ inRoom }}" hint-placeholder-val="{{ false }}">
+<main style="flex-grow: 1; padding: 22px; box-sizing: border-box; display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-start">
+
+<div style="flex: 999 1 540px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
+<section class="enter" style="background: var(--panel); border: 1px solid var(--border); border-radius: 18px; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+<div role="radiogroup" aria-label="Tipo de mensagem" style="display: flex; gap: 6px; flex-wrap: wrap">
+<sc-for list="{{ kinds }}" as="k" hint-placeholder-count="4">
+<button class="btn" role="radio" aria-checked="{{ k.active }}" onClick="{{ k.pick }}" style="height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid {{ k.border }}; background: {{ k.bg }}; color: {{ k.fg }}; font-weight: 600; font-size: 13px; display: inline-flex; align-items: center; gap: 6px">
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ k.icon }}"></path></svg>{{ k.label }}
+</button>
+</sc-for>
+<span style="flex-grow: 1"></span>
+<span role="radiogroup" aria-label="Destino" style="display: flex; padding: 3px; background: var(--muted); border-radius: 999px">
+<sc-for list="{{ targets }}" as="t" hint-placeholder-count="2">
+<button class="btn" role="radio" aria-checked="{{ t.active }}" onClick="{{ t.pick }}" style="height: 26px; padding: 0 12px; border: 0; border-radius: 999px; background: {{ t.bg }}; color: {{ t.fg }}; font-size: 12px; font-weight: 600">{{ t.label }}</button>
+</sc-for>
+</span>
+</div>
+<div style="display: flex; gap: 10px; flex-wrap: wrap">
+<label for="draft" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Mensagem</label>
+<input id="draft" class="in" value="{{ draft }}" onChange="{{ onDraft }}" placeholder="{{ placeholder }}" style="flex: 1 1 300px; min-width: 0; height: 46px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font-family: {{ draftFont }}; font-size: 14px">
+<button class="btn shine" onClick="{{ send }}" disabled="{{ cannotSend }}" style="height: 46px; padding: 0 20px; border: 0; border-radius: 12px; color: var(--bg); font-weight: 700">Enviar</button>
+</div>
+<span style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--sub)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 16v-4M12 8h.01"></path></svg>{{ composerHint }}</span>
+</section>
+
+<sc-for list="{{ thread }}" as="m" hint-placeholder-count="3">
+<article class="enter" style="position: relative; background: var(--panel); border: 1px solid {{ m.border }}; border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 12px; transition: border-color .3s">
+<div style="display: flex; gap: 12px; align-items: flex-start">
+<span style="width: 36px; height: 36px; border-radius: 999px; background: {{ m.color }}; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; flex-shrink: 0">{{ m.initial }}</span>
+<div style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px">
+<span style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--sub)">
+<span style="font-weight: 600; color: var(--fg); font-size: 13px">{{ m.fromName }}</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-label="para" role="img"><path d="M5 12h14M13 6l6 6-6 6"></path></svg><span style="font-size: 13px">{{ m.toLabel }}</span>
+<span style="display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--muted); color: var(--fg); font-weight: 600"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ m.kindIcon }}"></path></svg>{{ m.kindLabel }}</span>
+<span style="flex-grow: 1"></span><span style="font-family: 'Geist Mono', monospace">{{ m.time }}</span>
+</span>
+<span style="line-height: 1.45">{{ m.text }}</span>
+<sc-if value="{{ m.isReview }}" hint-placeholder-val="{{ false }}">
+<span style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px">
+<span style="font-family: 'Geist Mono', monospace; font-size: 12px; padding: 4px 8px; border-radius: 8px; background: var(--muted)">{{ m.pr }} · {{ m.branch }}</span>
+<span style="display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 600; color: {{ m.fgc }}; background: {{ m.bgc }}"><sc-if value="{{ m.spinning }}" hint-placeholder-val="{{ false }}"><svg class="spin" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.6"></path></svg></sc-if>{{ m.statusLabel }}</span>
+<sc-if value="{{ m.canRelease }}" hint-placeholder-val="{{ false }}">
+<button class="btn" onClick="{{ m.release }}" style="height: 30px; padding: 0 12px; border: 0; border-radius: 9px; background: var(--fg); color: var(--bg); font-weight: 700; font-size: 13px">Liberar para o meu agente</button>
+</sc-if>
+</span>
+</sc-if>
+<sc-if value="{{ m.waitingPeer }}" hint-placeholder-val="{{ false }}">
+<span style="align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; margin-top: 2px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--warn); background: var(--warnbg)"><svg class="ic" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.4l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15"></path></svg><span>Espera {{ m.peerName }} liberar</span></span>
+</sc-if>
+</div>
+</div>
+<sc-if value="{{ m.typing }}" hint-placeholder-val="{{ false }}">
+<div style="margin-left: 48px; display: flex; align-items: center; gap: 10px; color: var(--sub); font-size: 13px">
+<span style="display: inline-flex; gap: 4px"><span class="dot"></span><span class="dot"></span><span class="dot"></span></span><span>agente de {{ m.responderName }} trabalhando…</span>
+</div>
+</sc-if>
+<sc-if value="{{ m.hasReply }}" hint-placeholder-val="{{ true }}">
+<div class="enter" style="margin-left: 48px; padding: 12px 14px; border-radius: 12px; background: var(--muted); display: flex; flex-direction: column; gap: 8px">
+<span style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--sub); flex-wrap: wrap">
+<span style="width: 20px; height: 20px; border-radius: 999px; background: {{ m.responderColor }}; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 11px">{{ m.responderInitial }}</span>
+<span style="font-weight: 600; color: var(--fg)">{{ m.responderName }}</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-label="respondeu" role="img"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12l3 3 5-6"></path></svg>
+<span style="flex-grow: 1"></span>
+<span title="Tokens gastos" style="display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px; font-family: 'Geist Mono', monospace; font-weight: 700; color: var(--xp); background: var(--xpbg)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9z"></path></svg>{{ m.tokensLabel }}</span>
+<span title="XP ganho" style="display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px; font-family: 'Geist Mono', monospace; font-weight: 700; color: var(--xp); background: var(--xpbg)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"></path></svg><span>+{{ m.xp }}</span></span>
+</span>
+<span style="line-height: 1.45">{{ m.reply }}</span>
+</div>
+</sc-if>
+<sc-if value="{{ m.celebrate }}" hint-placeholder-val="{{ false }}">
+<span aria-hidden="true" style="position: absolute; right: 90px; bottom: 30px; pointer-events: none">
+<sc-for list="{{ bits }}" as="b" hint-placeholder-count="10"><span class="bit" style="--dx: {{ b.dx }}; --dy: {{ b.dy }}; background: {{ b.color }}; animation-delay: {{ b.delay }}"></span></sc-for>
+</span>
+</sc-if>
+</article>
+</sc-for>
+</div>
+
+<aside style="flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+<section class="enter2" style="background: var(--panel); border: 1px solid var(--border); border-radius: 18px; padding: 18px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; align-items: center"><h2 style="margin: 0; font-size: 15px; font-weight: 700; flex-grow: 1">Placar da semana</h2><span style="font-size: 12px; color: var(--sub)">{{ memberCount }} na sala</span></div>
+<sc-for list="{{ board }}" as="p" hint-placeholder-count="2">
+<div style="position: relative; display: flex; align-items: center; gap: 12px">
+<span style="width: 18px; font-family: 'Geist Mono', monospace; font-weight: 700; color: var(--sub)">{{ p.rank }}</span>
+<span class="ring" style="width: 46px; height: 46px; border-radius: 999px; background: conic-gradient(var(--accent) {{ p.pct }}%, var(--border) 0); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0">
+<span style="width: 38px; height: 38px; border-radius: 999px; background: {{ p.color }}; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 700">{{ p.initial }}</span>
+</span>
+<span style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px">
+<span style="display: flex; align-items: center; gap: 6px"><span style="font-weight: 600">{{ p.name }}</span><sc-if value="{{ p.leader }}" hint-placeholder-val="{{ false }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="var(--xp)" aria-label="Líder" role="img"><path d="M3 7l4.5 4L12 4l4.5 7L21 7l-2 12H5z"></path></svg></sc-if><span style="font-size: 12px; color: var(--sub)">nível {{ p.level }}</span></span>
+<span style="height: 6px; border-radius: 999px; background: var(--muted); overflow: hidden"><span class="bar" style="display: block; height: 100%; width: {{ p.pct }}%; background: var(--accent); border-radius: 999px"></span></span>
+<span style="display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--sub); font-family: 'Geist Mono', monospace">
+<span title="Tokens gastos" style="display: inline-flex; align-items: center; gap: 4px"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9z"></path></svg>{{ p.tokensLabel }}</span>
+<span title="XP" style="display: inline-flex; align-items: center; gap: 4px"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1z"></path></svg>{{ p.xpLabel }} XP</span>
+</span>
+</span>
+<sc-if value="{{ p.popping }}" hint-placeholder-val="{{ false }}"><span class="pop" style="position: absolute; right: 0; top: -4px; font-family: 'Geist Mono', monospace; font-weight: 800; color: var(--xp)">+{{ p.gain }} XP</span></sc-if>
+</div>
+</sc-for>
+<span style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--sub); padding-top: 12px; border-top: 1px solid var(--border)">
+<span style="display: flex; align-items: center; gap: 8px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--xp)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9z"></path></svg>100 tokens gastos ajudando a sala = 1 XP</span>
+<span style="display: flex; align-items: center; gap: 8px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"></path></svg>500 XP = 1 nível</span>
+</span>
+</section>
+
+<section class="enter3" style="background: var(--panel); border: 1px solid var(--border); border-radius: 18px; padding: 18px; display: flex; flex-direction: column; gap: 12px">
+<h2 style="margin: 0; font-size: 15px; font-weight: 700">Conquistas</h2>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px">
+<sc-for list="{{ badges }}" as="bd" hint-placeholder-count="6">
+<span title="{{ bd.hint }}" style="display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 6px; border-radius: 12px; background: var(--muted); opacity: {{ bd.opacity }}; text-align: center; transition: opacity .4s">
+<span style="width: 34px; height: 34px; border-radius: 10px; background: {{ bd.bg }}; display: inline-flex; align-items: center; justify-content: center; transition: background .4s">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ bd.icon }}"></path></svg>
+</span>
+<span style="font-size: 11px; font-weight: 600; line-height: 1.2">{{ bd.name }}</span>
+</span>
+</sc-for>
+</div>
+</section>
+
+<section class="enter3" style="background: var(--panel); border: 1px solid var(--border); border-radius: 18px; padding: 18px; display: flex; flex-direction: column; gap: 10px">
+<h2 style="margin: 0; font-size: 15px; font-weight: 700">Seu agente responde sozinho</h2>
+<sc-for list="{{ autonomy }}" as="a" hint-placeholder-count="4">
+<div style="display: flex; align-items: center; gap: 10px; font-size: 13px">
+<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--sub)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ a.icon }}"></path></svg>
+<span style="flex-grow: 1">{{ a.label }}</span>
+<span style="display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 600; color: {{ a.fg }}; background: {{ a.bg }}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ a.stateIcon }}"></path></svg>{{ a.value }}</span>
+</div>
+</sc-for>
+</section>
+</aside>
+</main>
+</sc-if>
+
+<sc-if value="{{ hasToast }}" hint-placeholder-val="{{ false }}">
+<div class="enter" role="status" style="position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 12px 18px; border-radius: 14px; background: var(--fg); color: var(--bg); font-weight: 600; box-shadow: 0 20px 48px -16px rgba(0,0,0,.6); white-space: nowrap">
+<span class="bob" style="width: 28px; height: 28px; border-radius: 8px; background: var(--accent); display: inline-flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"></path></svg></span>
+{{ toast }}
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":true},"accent":{"editor":"color","default":"#6366f1","options":["#6366f1","#10b981","#f97316","#e11d48"]},"startScreen":{"editor":"enum","default":"setup","options":["setup","lobby","create","join","room"]},"$preview":{"width":1280,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.timers = [];
+    this.nextId = 10;
+    this.state = {
+      screen: props.startScreen || 'setup',
+      setupStep: 0,
+      host: 'wsl',
+      cliPct: 0,
+      cliLogs: [],
+      skillsPhase: 'idle',
+      skills: [
+        { key: 'room', name: 'agentlink-room', desc: 'Mandar mensagens, perguntas e tarefas para a sala', checked: true, locked: true, status: 'idle' },
+        { key: 'review', name: 'pr-review-exchange', desc: 'Pedir, liberar e recusar revisões de PR', checked: true, locked: false, status: 'idle' },
+        { key: 'stats', name: 'agentlink-stats', desc: 'Mostrar seus tokens, XP e nível no Claude Code', checked: false, locked: false, status: 'idle' }
+      ],
+      agentName: 'lucasdu4rte',
+      roomMode: 'create',
+      pin: '',
+      registering: false,
+      roomName: 'labflix squad',
+      code: '482913',
+      created: false,
+      luisHere: false,
+      joinCode: '',
+      kind: 'message',
+      target: 'luis',
+      draft: '',
+      toast: '',
+      popping: null,
+      celebrate: null,
+      unlocked: ['first', 'reviewer'],
+      players: {
+        lucas: { name: 'lucasdu4rte', color: '#6366f1', tokens: 182400, xp: 2730 },
+        luis: { name: 'luis-gh', color: '#0d9488', tokens: 221000, xp: 3090 }
+      },
+      thread: [
+        { id: 4, from: 'luis', to: 'sala', kind: 'question', text: 'Alguém sabe por que o build do web quebrou no Node 22?', responder: 'lucas', reply: 'O sharp 0.32 não tem binário para o Node 22. Subir para 0.33 resolve; o PR #190 já faz isso.', tokens: 6200, model: 'Fable 5.2', time: '11:02' },
+        { id: 3, from: 'luis', to: 'lucas', kind: 'review', text: 'Pode revisar? Mexe na renovação do token.', pr: 'labflix/web #188', branch: 'production', status: 'waiting', responder: 'lucas', reply: '', tokens: 0, model: '', time: '10:51' },
+        { id: 2, from: 'lucas', to: 'luis', kind: 'task', text: 'Gera a migration da coluna installments em orders?', responder: 'luis', reply: 'Migration criada em labflix/api #416, com rollback e teste. Já te mandei para revisão.', tokens: 12400, model: 'Sonnet 5.5', time: '10:20' },
+        { id: 1, from: 'lucas', to: 'luis', kind: 'review', text: 'Parcelamento no cartão, PR pequeno.', pr: 'labflix/api #412', branch: 'dev', status: 'approved', responder: 'luis', reply: 'Mudança pequena e coberta por testes. Aprovado no GitHub.', tokens: 4100, model: 'Fable 5.2', time: '09:48' }
+      ]
+    };
+  }
+
+  componentDidUpdate(prev) {
+    if (prev.startScreen !== this.props.startScreen && this.props.startScreen) this.setState({ screen: this.props.startScreen });
+  }
+
+  componentWillUnmount() {
+    this.timers.forEach(clearTimeout);
+  }
+
+  later(ms, fn) {
+    this.timers.push(setTimeout(fn, ms));
+  }
+
+  now() {
+    this.clockMinutes = (this.clockMinutes || 11 * 60 + 4) + 1;
+    return String(Math.floor(this.clockMinutes / 60)).padStart(2, '0') + ':' + String(this.clockMinutes % 60).padStart(2, '0');
+  }
+
+  initialStatus(kind) {
+    if (kind === 'review') return 'reviewing';
+    if (kind === 'task') return 'peer';
+    return undefined;
+  }
+
+  compact(tokens) {
+    if (tokens >= 1000) return (tokens / 1000).toFixed(1).replace('.', ',').replace(',0', '') + 'k';
+    return String(tokens);
+  }
+
+  showToast(text) {
+    this.setState({ toast: text });
+    this.later(2800, () => this.setState({ toast: '' }));
+  }
+
+  setMessage(id, patch) {
+    this.setState((s) => ({ thread: s.thread.map((m) => (m.id === id ? { ...m, ...patch } : m)) }));
+  }
+
+  levelOf(xp) {
+    return Math.floor(xp / 500) + 1;
+  }
+
+  isFrontier(model) {
+    return ['Fable 5.2', 'Opus 5.5'].includes(model);
+  }
+
+  xpFor(tokens, model) {
+    return Math.floor(tokens / 100);
+  }
+
+  answer(id, responder, reply, tokens, approved, model) {
+    const gain = this.xpFor(tokens, model);
+    const current = this.state.players[responder];
+    const before = this.levelOf(current.xp);
+    const after = this.levelOf(current.xp + gain);
+    this.setMessage(id, { typing: false, reply, tokens, model, status: approved ? 'approved' : undefined });
+    this.setState((s) => ({
+      players: { ...s.players, [responder]: { ...s.players[responder], tokens: s.players[responder].tokens + tokens, xp: s.players[responder].xp + gain } },
+      popping: { name: responder, gain },
+      celebrate: approved ? id : s.celebrate
+    }));
+    this.later(1600, () => this.setState({ popping: null, celebrate: null }));
+    if (after > before) this.later(900, () => this.showToast(responder + ' subiu para o nível ' + after + '!'));
+  }
+
+  unlock(key, label) {
+    if (this.state.unlocked.includes(key)) return;
+    this.setState((s) => ({ unlocked: [...s.unlocked, key] }));
+    this.later(2000, () => this.showToast('Conquista desbloqueada: ' + label));
+  }
+
+  installCli() {
+    const onWsl = this.state.host === 'wsl';
+    const lines = onWsl
+      ? ['Detectado: linux x64 (WSL Ubuntu)', 'Baixando agentlink-linux-x64 da release v0.1.0…', 'Instalando em ~/.local/bin/agentlink', 'Pronto: agentlink 0.1.0 no PATH']
+      : ['Detectado: windows x64', 'Baixando agentlink-windows-x64.exe da release v0.1.0…', 'Instalando em %LOCALAPPDATA%\\agentlink', 'Pronto: agentlink 0.1.0 no PATH'];
+    for (let step = 1; step <= 10; step++) {
+      this.later(step * 260, () => this.setState({ cliPct: step * 10, cliLogs: lines.slice(0, Math.ceil(step / 2.5)) }));
+    }
+  }
+
+  setSkill(key, patch) {
+    this.setState((s) => ({ skills: s.skills.map((k) => (k.key === key ? { ...k, ...patch } : k)) }));
+  }
+
+  installSkills() {
+    const chosen = this.state.skills.filter((k) => k.checked).map((k) => k.key);
+    this.setState({ skillsPhase: 'running' });
+    chosen.forEach((key, index) => {
+      this.later(index * 900 + 150, () => this.setSkill(key, { status: 'installing' }));
+      this.later(index * 900 + 850, () => this.setSkill(key, { status: 'done' }));
+    });
+    this.later(chosen.length * 900 + 250, () => this.setState({ skillsPhase: 'done' }));
+  }
+
+  registerLabel() {
+    if (this.state.registering) return 'Conectando…';
+    if (this.state.roomMode === 'create') return 'Criar sala';
+    return 'Entrar na sala';
+  }
+
+  setupVals() {
+    const s = this.state;
+    const onWsl = s.host === 'wsl';
+    const steps = [
+      ['Ambiente', 'Onde seus agentes rodam'],
+      ['CLI', 'agentlink no PATH'],
+      ['Skills', 'Ensinar seus agentes'],
+      ['Sala', 'Criar ou entrar com PIN']
+    ];
+    const envChecks = [
+      { name: 'Claude Code', detail: onWsl ? 'encontrado no WSL' : 'não encontrado no Windows: está no WSL', ok: onWsl },
+      { name: 'GitHub CLI', detail: onWsl ? 'autenticado como lucasdu4rte' : 'encontrado, sem login', ok: onWsl },
+      { name: 'Segundo plano', detail: onWsl ? 'systemd ativo: o agentlink sobe sozinho' : 'Agendador de Tarefas', ok: true }
+    ].map((c) => ({
+      ...c,
+      color: c.ok ? 'var(--ok)' : 'var(--warn)',
+      detailColor: c.ok ? 'var(--sub)' : 'var(--warn)',
+      icon: c.ok ? 'M20 6 9 17l-5-5' : 'M12 7v6M12 17h.01'
+    }));
+    const chosenCount = s.skills.filter((k) => k.checked).length;
+    return {
+      isSetup: s.screen === 'setup',
+      setupSteps: steps.map(([title, detail], index) => {
+        const done = index < s.setupStep;
+        const reached = index <= s.setupStep;
+        return {
+          title,
+          detail,
+          number: index + 1,
+          done,
+          notDone: !done,
+          bg: index === s.setupStep ? 'var(--panel)' : 'transparent',
+          fg: reached ? 'var(--fg)' : 'var(--sub)',
+          dotBg: reached ? 'var(--accent)' : 'transparent',
+          dotFg: reached ? '#fff' : 'var(--sub)',
+          dotBorder: reached ? 'var(--accent)' : 'var(--border)'
+        };
+      }),
+      onEnv: s.setupStep === 0,
+      onCli: s.setupStep === 1,
+      onSkills: s.setupStep === 2,
+      onIdentity: s.setupStep === 3,
+      nextStep: () => this.setState({ setupStep: s.setupStep + 1 }),
+      hosts: [
+        { key: 'wsl', label: 'WSL (Ubuntu)', detail: 'Onde o Claude Code e o gh estão', icon: 'M4 17l6-6-6-6M12 19h8' },
+        { key: 'windows', label: 'Windows', detail: 'Fora do WSL', icon: 'M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8 22h8M12 18v4' }
+      ].map((h) => ({ ...h, active: s.host === h.key, iconColor: s.host === h.key ? 'var(--accent)' : 'var(--sub)', border: s.host === h.key ? 'var(--accent)' : 'var(--border)', pick: () => this.setState({ host: h.key }) })),
+      envChecks,
+      cannotContinueEnv: envChecks.some((c) => !c.ok),
+      hostLabel: onWsl ? 'Linux x64 dentro do WSL' : 'Windows x64',
+      installCommand: onWsl ? 'curl -fsSL https://raw.githubusercontent.com/lucasdu4rte/agentlink/main/install.sh | sh' : 'irm https://raw.githubusercontent.com/lucasdu4rte/agentlink/main/install.ps1 | iex',
+      cliLogs: s.cliLogs,
+      cliPct: s.cliPct,
+      cliIdle: s.cliPct === 0,
+      cliRunning: s.cliPct > 0 && s.cliPct < 100,
+      cliDone: s.cliPct === 100,
+      installCli: () => this.installCli(),
+      skillRows: s.skills.map((k) => ({
+        ...k,
+        installing: k.status === 'installing',
+        done: k.status === 'done',
+        hasTag: k.locked && k.status === 'idle',
+        opacity: k.checked ? 1 : 0.55,
+        border: k.status === 'done' ? 'var(--ok)' : 'var(--border)',
+        toggle: () => {
+          if (k.locked || s.skillsPhase !== 'idle') return;
+          this.setSkill(k.key, { checked: !k.checked });
+        }
+      })),
+      skillsTarget: onWsl ? '~/.claude/skills no WSL' : '%USERPROFILE%\\.claude\\skills',
+      skillsCount: chosenCount,
+      skillsIdle: s.skillsPhase === 'idle',
+      skillsRunning: s.skillsPhase === 'running',
+      skillsDone: s.skillsPhase === 'done',
+      installSkills: () => this.installSkills(),
+      agentName: s.agentName,
+      onAgentName: (e) => this.setState({ agentName: e.target.value.replace(/\s+/g, '-') }),
+      roomModes: [
+        { key: 'create', label: 'Criar sala', detail: 'Você recebe um PIN', icon: 'M12 5v14M5 12h14' },
+        { key: 'join', label: 'Entrar com PIN', detail: 'Alguém já criou', icon: 'M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3' }
+      ].map((rm) => ({ ...rm, active: s.roomMode === rm.key, border: s.roomMode === rm.key ? 'var(--accent)' : 'var(--border)', pick: () => this.setState({ roomMode: rm.key }) })),
+      modeCreate: s.roomMode === 'create',
+      modeJoin: s.roomMode === 'join',
+      pin: s.pin,
+      onPin: (e) => this.setState({ pin: e.target.value.replace(/\D/g, '').slice(0, 6) }),
+      pinBoxes: Array.from({ length: 6 }, (_, index) => ({
+        digit: s.pin[index] || '',
+        border: index === Math.min(s.pin.length, 5) ? 'var(--accent)' : 'var(--border)'
+      })),
+      registering: s.registering,
+      registerLabel: this.registerLabel(),
+      cannotRegister: s.agentName.trim() === '' || (s.roomMode === 'join' && s.pin.length < 6) || (s.roomMode === 'create' && s.roomName.trim() === ''),
+      registerDevice: () => {
+        if (s.registering) return;
+        const name = s.agentName.trim();
+        this.setState({ registering: true, players: { ...s.players, lucas: { ...s.players.lucas, name } } });
+        this.later(1100, () => {
+          if (s.roomMode === 'create') {
+            this.setState({ registering: false, screen: 'create', created: true, luisHere: false });
+            return;
+          }
+          this.setState({ registering: false, screen: 'room' });
+          this.showToast('Você entrou na sala ' + s.roomName);
+        });
+      }
+    };
+  }
+
+  parsePr(text) {
+    const url = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/.exec(text.trim());
+    const short = /^([\w.-]+)\/([\w.-]+)\s*#(\d+)$/.exec(text.trim());
+    const match = url || short;
+    if (!match) return null;
+    return match[1] + '/' + match[2] + ' #' + match[3];
+  }
+
+  renderVals() {
+    const s = this.state;
+    const kindDefs = {
+      message: { label: 'Mensagem', icon: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z', placeholder: 'Escreva para o agente…', hint: 'O agente do outro lado lê e responde no contexto do projeto dele.' },
+      question: { label: 'Pergunta', icon: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01', placeholder: 'O que você quer saber?', hint: 'Vai para a sala toda: o primeiro agente que souber responde.' },
+      task: { label: 'Tarefa', icon: 'M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9', placeholder: 'Descreva o que o agente deve fazer…', hint: 'Tarefas sempre esperam o dono do agente liberar.' },
+      review: { label: 'Revisão de PR', icon: 'M6 8.5v7M18 15.5V9a3 3 0 0 0-3-3h-3M6 3.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM18 15.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z', placeholder: 'https://github.com/labflix/api/pull/420', hint: 'O agente lê só o diff e aprova ou comenta no GitHub.' }
+    };
+    const tones = {
+      waiting: ['var(--warn)', 'var(--warnbg)', 'Espera você'],
+      peer: ['var(--warn)', 'var(--warnbg)', 'Espera liberar'],
+      reviewing: ['var(--fg)', 'var(--border)', 'Revisando'],
+      approved: ['var(--ok)', 'var(--okbg)', 'Aprovado']
+    };
+    const players = Object.entries(s.players).map(([key, player]) => ({ key, ...player }));
+    const ranked = [...players].sort((a, b) => b.xp - a.xp);
+    const isReviewDraft = s.kind === 'review';
+    const prRef = isReviewDraft ? this.parsePr(s.draft) : null;
+    const canSend = isReviewDraft ? prRef !== null : s.draft.trim() !== '';
+    const colors = ['#6366f1', '#f59e0b', '#10b981', '#e11d48', '#0ea5e9'];
+    const roomTokens = players.reduce((sum, p) => sum + p.tokens, 0);
+    const badgeDefs = [
+      { key: 'first', name: 'Primeira resposta', hint: 'Seu agente respondeu a sala pela primeira vez', icon: 'M20 6 9 17l-5-5' },
+      { key: 'reviewer', name: 'Revisor', hint: 'Revisou 10 PRs da sala', icon: kindDefs.review.icon },
+      { key: 'helper', name: 'Tira-dúvidas', hint: 'Respondeu 5 perguntas da sala', icon: kindDefs.question.icon },
+      { key: 'k100', name: '100k tokens', hint: 'Gastou 100k tokens ajudando a sala', icon: 'M13 2 3 14h9l-1 8 10-12h-9z' },
+      { key: 'lean', name: 'Econômico', hint: 'Média abaixo de 5k tokens por resposta', icon: 'M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6' },
+      { key: 'night', name: 'Coruja', hint: 'Respondeu depois das 22h', icon: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z' }
+    ];
+    const isRoom = s.screen === 'room';
+
+    return {
+      rootClass: (this.props.dark ?? true) ? 'al dark' : 'al',
+      accent: this.props.accent ?? '#6366f1',
+      ...this.setupVals(),
+      isLobby: s.screen === 'lobby',
+      isCreate: s.screen === 'create',
+      isJoin: s.screen === 'join',
+      inRoom: isRoom,
+      roomName: s.roomName,
+      code: s.code,
+      roomTokens: this.compact(roomTokens),
+      goLobby: () => this.setState({ screen: 'lobby' }),
+      goCreate: () => this.setState({ screen: 'create', created: false, luisHere: false }),
+      goJoin: () => this.setState({ screen: 'join' }),
+      onRoomName: (e) => this.setState({ roomName: e.target.value }),
+      createRoom: () => this.setState({ created: true }),
+      notCreated: !s.created,
+      created: s.created,
+      lobbyMembers: (s.luisHere ? ['lucas', 'luis'] : ['lucas']).map((n) => ({ name: s.players[n].name, initial: s.players[n].name[0].toUpperCase(), color: s.players[n].color })),
+      luisMissing: !s.luisHere,
+      luisHere: s.luisHere,
+      luisJoins: () => this.setState({ luisHere: true }),
+      enterRoom: () => {
+        this.setState({ screen: 'room' });
+        this.showToast('Bem-vindo à sala ' + s.roomName);
+      },
+      joinCode: s.joinCode,
+      onJoinCode: (e) => this.setState({ joinCode: e.target.value.toUpperCase() }),
+      cannotJoin: s.pin.length < 6,
+      codeDigits: s.code.split(''),
+      codeSpaced: s.code.slice(0, 3) + ' ' + s.code.slice(3),
+
+      kinds: Object.keys(kindDefs).map((key) => {
+        const active = s.kind === key;
+        return {
+          ...kindDefs[key],
+          active,
+          bg: active ? 'var(--fg)' : 'transparent',
+          fg: active ? 'var(--bg)' : 'var(--sub)',
+          border: active ? 'var(--fg)' : 'var(--border)',
+          pick: () => this.setState({ kind: key, draft: '', target: key === 'question' ? 'sala' : s.target })
+        };
+      }),
+      targets: [{ key: 'luis', label: 'luis-gh' }, { key: 'sala', label: 'sala toda' }].map((t) => {
+        const active = s.target === t.key;
+        return { ...t, active, bg: active ? 'var(--panel)' : 'transparent', fg: active ? 'var(--fg)' : 'var(--sub)', pick: () => this.setState({ target: t.key }) };
+      }),
+      draft: s.draft,
+      onDraft: (e) => this.setState({ draft: e.target.value }),
+      placeholder: kindDefs[s.kind].placeholder,
+      composerHint: kindDefs[s.kind].hint,
+      draftFont: isReviewDraft ? "'Geist Mono', monospace" : 'inherit',
+      cannotSend: !canSend,
+      send: () => {
+        if (!canSend) return;
+        const id = this.nextId++;
+        const kind = s.kind;
+        const message = {
+          id, from: 'lucas', to: s.target, kind, responder: 'luis', reply: '', tokens: 0, model: '', time: this.now(), typing: kind !== 'task',
+          text: isReviewDraft ? 'Pode revisar?' : s.draft.trim(),
+          pr: prRef || '', branch: 'dev', status: this.initialStatus(kind)
+        };
+        this.setState({ thread: [message, ...s.thread], draft: '' });
+        if (kind === 'task') {
+          this.later(900, () => this.showToast('Tarefa entregue. Espera o luis-gh liberar'));
+          this.later(4200, () => this.setMessage(id, { status: undefined, typing: true }));
+          this.later(7400, () => this.answer(id, 'luis', 'Feito: README de src/jobs atualizado com a convenção domínio:ação. Está no labflix/api #431.', 8800, false, ''));
+          return;
+        }
+        const replies = {
+          message: ['Anotado. Ajustei o contexto aqui e sigo com isso no próximo PR.', 3400, 'Sonnet 5.5'],
+          question: ['No api a gente resolve isso com o retry do BullMQ; o exemplo está em src/jobs/charge.ts.', 7800, 'Fable 5.2'],
+          review: ['Li o diff inteiro: nomes claros, testes cobrem o caso novo. Aprovado no GitHub.', 9600, 'Fable 5.2']
+        };
+        const [reply, tokens, model] = replies[kind];
+        this.later(2800, () => {
+          this.answer(id, 'luis', reply, tokens, kind === 'review', model);
+          if (kind === 'question') this.unlock('helper', 'Tira-dúvidas');
+        });
+      },
+
+      thread: s.thread.map((m) => {
+        const tone = tones[m.status] || tones.reviewing;
+        const xp = this.xpFor(m.tokens, m.model);
+        return {
+          ...m,
+          initial: m.from[0].toUpperCase(),
+          color: s.players[m.from].color,
+          toLabel: m.to === 'sala' ? 'sala toda' : s.players[m.to].name,
+          fromName: s.players[m.from].name,
+          responderName: s.players[m.responder].name,
+          kindLabel: kindDefs[m.kind].label,
+          kindIcon: kindDefs[m.kind].icon,
+          isReview: m.kind === 'review',
+          fgc: tone[0],
+          bgc: tone[1],
+          statusLabel: tone[2],
+          spinning: m.status === 'reviewing',
+          canRelease: m.status === 'waiting' && m.to === 'lucas',
+          waitingPeer: m.status === 'peer',
+          peerName: m.to === 'sala' ? 'a sala' : s.players[m.to].name,
+          border: m.status === 'waiting' ? 'var(--warn)' : 'var(--border)',
+          hasReply: m.reply !== '',
+          responderColor: s.players[m.responder].color,
+          responderInitial: m.responder[0].toUpperCase(),
+          tokensLabel: this.compact(m.tokens),
+          xp,
+          celebrate: s.celebrate === m.id,
+          release: () => {
+            this.setMessage(m.id, { status: 'reviewing', typing: true });
+            this.later(2800, () => this.answer(m.id, 'lucas', 'Renovação antecipada correta e com teste do caso de borda. Aprovado no GitHub.', 11200, true, 'Fable 5.2'));
+          }
+        };
+      }),
+      bits: Array.from({ length: 12 }, (_, i) => {
+        const angle = (i / 12) * Math.PI * 2;
+        const distance = 60 + (i % 3) * 22;
+        return {
+          dx: Math.round(Math.cos(angle) * distance) + 'px',
+          dy: Math.round(Math.sin(angle) * distance - 20) + 'px',
+          color: colors[i % colors.length],
+          delay: (i % 4) * 30 + 'ms'
+        };
+      }),
+
+      memberCount: players.length,
+      board: ranked.map((p, index) => {
+        const xp = p.xp;
+        return {
+          ...p,
+          rank: index + 1,
+          initial: (p.name[0] || '?').toUpperCase(),
+          xp,
+          xpLabel: xp.toLocaleString('pt-BR'),
+          level: Math.floor(xp / 500) + 1,
+          pct: Math.round(((xp % 500) / 500) * 100),
+          tokensLabel: this.compact(p.tokens),
+          leader: index === 0,
+          popping: s.popping !== null && s.popping.name === p.key,
+          gain: s.popping ? s.popping.gain : 0
+        };
+      }),
+      badges: badgeDefs.map((b) => {
+        const got = s.unlocked.includes(b.key) || (b.key === 'k100' && s.players.lucas.tokens >= 100000);
+        return { ...b, opacity: got ? 1 : 0.45, bg: got ? 'var(--accent)' : 'var(--border)' };
+      }),
+      autonomy: [
+        { label: 'Mensagens e perguntas', icon: kindDefs.message.icon, auto: true },
+        { label: 'Revisão em dev e homol', icon: kindDefs.review.icon, auto: true },
+        { label: 'Revisão em production', icon: kindDefs.review.icon, auto: false },
+        { label: 'Tarefas', icon: kindDefs.task.icon, auto: false }
+      ].map((a) => ({
+        ...a,
+        value: a.auto ? 'sozinho' : 'você libera',
+        fg: a.auto ? 'var(--ok)' : 'var(--warn)',
+        bg: a.auto ? 'var(--okbg)' : 'var(--warnbg)',
+        stateIcon: a.auto ? 'M13 2 3 14h9l-1 8 10-12h-9z' : 'M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8a8 8 0 0 0 16 0v-3a2 2 0 0 0-4 0'
+      })),
+      hasToast: s.toast !== '',
+      toast: s.toast
+    };
+  }
+}
+</script>
+</body>
+</html>

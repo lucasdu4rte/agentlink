@@ -1,0 +1,590 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>agentlink desktop</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+.al{--bg:#fafafa;--panel:#ffffff;--muted:#f4f4f5;--border:#e4e4e7;--fg:#09090b;--sub:#52525b;--ok:#166534;--okbg:#dcfce7;--warn:#92400e;--warnbg:#fef3c7;--info:#1d4ed8;--infobg:#dbeafe}
+.al.dark{--bg:#09090b;--panel:#111113;--muted:#1c1c1f;--border:#27272a;--fg:#fafafa;--sub:#a1a1aa;--ok:#4ade80;--okbg:#052e16;--warn:#fbbf24;--warnbg:#422006;--info:#93c5fd;--infobg:#172554}
+.enter{animation:up .4s cubic-bezier(.2,.8,.2,1) both}.enter2{animation:up .4s .09s cubic-bezier(.2,.8,.2,1) both}.enter3{animation:up .4s .18s cubic-bezier(.2,.8,.2,1) both}
+@keyframes up{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes spin{to{transform:rotate(360deg)}}@keyframes ping{75%,100%{transform:scale(2.4);opacity:0}}@keyframes toast{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+.spin{animation:spin .9s linear infinite}.ping{animation:ping 1.6s cubic-bezier(0,0,.2,1) infinite}.toast{animation:toast .35s cubic-bezier(.2,.8,.2,1) both}
+.btn{font:inherit;cursor:pointer;transition:transform .15s,background .2s,opacity .2s,box-shadow .2s}.btn:hover{opacity:.88}.btn:active{transform:scale(.97)}.btn:disabled{opacity:.4;cursor:not-allowed;transform:none}
+.row{font:inherit;cursor:pointer;transition:background .2s,border-color .25s,transform .2s}.row:hover{background:var(--muted)}
+.nav{font:inherit;cursor:pointer;transition:background .2s,color .2s}.nav:hover{background:var(--muted);color:var(--fg)}
+.in{font:inherit;transition:border-color .2s,box-shadow .2s}.in:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 28%,transparent)}
+.knob{transition:left .25s cubic-bezier(.2,.8,.2,1)}.track{transition:background .25s}.seg{font:inherit;cursor:pointer;transition:background .2s,color .2s,box-shadow .2s}
+button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+a{color:var(--accent)}a:hover{opacity:.85}
+</style>
+</helmet>
+<div class="{{ rootClass }}" style="--accent: {{ accent }}; min-height: max(820px, 100vh); display: flex; flex-direction: column; background: var(--bg); color: var(--fg); font-family: Geist, Inter, system-ui, sans-serif; font-size: 14px; position: relative; overflow: hidden">
+
+<header style="height: 48px; display: flex; align-items: center; gap: 10px; padding: 0 20px; border-bottom: 1px solid var(--border); background: var(--panel)">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"></path><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"></path></svg>
+<span style="font-weight: 600; letter-spacing: -0.01em">agentlink</span>
+<span style="font-size: 12px; color: var(--sub); font-family: 'Geist Mono', monospace">v0.2</span>
+<div style="flex-grow: 1"></div>
+<sc-if value="{{ connected }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--sub); padding: 5px 10px; border: 1px solid var(--border); border-radius: 999px">
+<span style="position: relative; width: 8px; height: 8px; display: inline-block"><span class="ping" style="position: absolute; inset: 0; border-radius: 999px; background: var(--ok); opacity: .6"></span><span style="position: absolute; inset: 0; border-radius: 999px; background: var(--ok)"></span></span>
+Relay conectado
+</div>
+</sc-if>
+</header>
+
+<sc-if value="{{ isWelcome }}" hint-placeholder-val="{{ true }}">
+<main style="flex-grow: 1; display: flex; align-items: center; justify-content: center; padding: 40px 16px">
+<div style="width: 100%; max-width: 540px; display: flex; flex-direction: column; gap: 20px">
+<ol class="enter" style="list-style: none; margin: 0; padding: 0; display: flex; gap: 8px; font-size: 12px; color: var(--sub)">
+<li style="display: flex; align-items: center; gap: 6px; color: var(--fg); font-weight: 500"><span style="width: 20px; height: 20px; border-radius: 999px; background: var(--accent); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 11px">1</span>Registrar</li>
+<li aria-hidden="true" style="flex-grow: 1; height: 1px; background: var(--border); align-self: center"></li>
+<li style="display: flex; align-items: center; gap: 6px"><span style="width: 20px; height: 20px; border-radius: 999px; border: 1px solid var(--border); display: inline-flex; align-items: center; justify-content: center; font-size: 11px">2</span>Parear</li>
+<li aria-hidden="true" style="flex-grow: 1; height: 1px; background: var(--border); align-self: center"></li>
+<li style="display: flex; align-items: center; gap: 6px"><span style="width: 20px; height: 20px; border-radius: 999px; border: 1px solid var(--border); display: inline-flex; align-items: center; justify-content: center; font-size: 11px">3</span>Pronto</li>
+</ol>
+<section class="enter2" style="background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 28px; display: flex; flex-direction: column; gap: 18px; box-shadow: 0 20px 50px -30px rgba(0,0,0,.5)">
+<div>
+<h1 style="margin: 0 0 6px; font-size: 24px; font-weight: 600; letter-spacing: -0.02em">Bem-vindo ao agentlink</h1>
+<p style="margin: 0; color: var(--sub); line-height: 1.5">Seus agentes trocam pedidos de revisão de PR com os de um colega. Tudo cifrado de ponta a ponta.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px; padding: 14px; background: var(--muted); border-radius: 12px">
+<span style="font-size: 12px; font-weight: 500; color: var(--sub); text-transform: uppercase; letter-spacing: .06em">Verificado nesta máquina</span>
+<sc-for list="{{ checks }}" as="c" hint-placeholder-count="3">
+<div style="display: flex; align-items: center; gap: 10px">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ok)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>
+<span style="font-weight: 500">{{ c.name }}</span>
+<span style="color: var(--sub); font-size: 13px">{{ c.detail }}</span>
+</div>
+</sc-for>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+<label for="nick" style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500">Seu apelido
+<input id="nick" class="in" value="{{ nick }}" onChange="{{ onNick }}" style="height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--fg)">
+</label>
+<label for="secret" style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500">Segredo de convite
+<input id="secret" type="password" class="in" value="{{ secret }}" onChange="{{ onSecret }}" placeholder="cole o que o Lucas enviou" style="height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--fg)">
+</label>
+</div>
+<label for="relay" style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500">Relay
+<input id="relay" class="in" value="{{ relay }}" onChange="{{ onRelay }}" style="height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font-family: 'Geist Mono', monospace; font-size: 13px">
+</label>
+<button class="btn" onClick="{{ register }}" style="height: 44px; border: 0; border-radius: 10px; background: var(--fg); color: var(--bg); font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px">
+<sc-if value="{{ registering }}" hint-placeholder-val="{{ false }}"><svg class="spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.6"></path></svg></sc-if>
+{{ registerLabel }}
+</button>
+</section>
+<p class="enter3" style="margin: 0; text-align: center; font-size: 12px; color: var(--sub)">As chaves ficam no cofre do sistema. O relay só vê mensagens cifradas.</p>
+</div>
+</main>
+</sc-if>
+
+<sc-if value="{{ isPair }}" hint-placeholder-val="{{ false }}">
+<main style="flex-grow: 1; display: flex; align-items: center; justify-content: center; padding: 40px 16px">
+<section class="enter" style="width: 100%; max-width: 540px; background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 28px; display: flex; flex-direction: column; gap: 20px; box-shadow: 0 20px 50px -30px rgba(0,0,0,.5)">
+<div>
+<h1 style="margin: 0 0 6px; font-size: 24px; font-weight: 600; letter-spacing: -0.02em">Parear com um colega</h1>
+<p style="margin: 0; color: var(--sub); line-height: 1.5">Um gera o código, o outro digita. Depois vocês conferem os mesmos números.</p>
+</div>
+<div role="tablist" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 4px; background: var(--muted); border-radius: 10px">
+<button role="tab" class="seg" onClick="{{ pairCreate }}" style="height: 34px; border: 0; border-radius: 8px; background: {{ createTabBg }}; color: {{ createTabFg }}; font-weight: 500">Gerar código</button>
+<button role="tab" class="seg" onClick="{{ pairJoin }}" style="height: 34px; border: 0; border-radius: 8px; background: {{ joinTabBg }}; color: {{ joinTabFg }}; font-weight: 500">Tenho um código</button>
+</div>
+<sc-if value="{{ showCreate }}" hint-placeholder-val="{{ true }}">
+<div class="enter2" style="display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 22px; border: 1px dashed var(--border); border-radius: 12px">
+<span style="font-size: 12px; color: var(--sub)">Envie este código ao Luis</span>
+<span style="font-family: 'Geist Mono', monospace; font-size: 44px; font-weight: 500; letter-spacing: .14em">482 913</span>
+<span style="font-size: 12px; color: var(--sub)">Expira em 9:41 · 5 tentativas</span>
+<sc-if value="{{ waitingPeer }}" hint-placeholder-val="{{ true }}">
+<button class="btn" onClick="{{ peerJoin }}" style="margin-top: 4px; height: 36px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--sub); display: flex; align-items: center; gap: 8px">
+<svg class="spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.6"></path></svg>
+Aguardando o Luis… (simular entrada)
+</button>
+</sc-if>
+</div>
+</sc-if>
+<sc-if value="{{ showJoin }}" hint-placeholder-val="{{ false }}">
+<div class="enter2" style="display: flex; flex-direction: column; gap: 12px">
+<label for="code" style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500">Código de 6 dígitos
+<input id="code" class="in" inputmode="numeric" placeholder="000 000" style="height: 56px; padding: 0 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font-family: 'Geist Mono', monospace; font-size: 28px; letter-spacing: .2em; text-align: center">
+</label>
+<button class="btn" onClick="{{ peerJoin }}" style="height: 44px; border: 0; border-radius: 10px; background: var(--fg); color: var(--bg); font-weight: 600">Entrar</button>
+</div>
+</sc-if>
+<sc-if value="{{ peerJoined }}" hint-placeholder-val="{{ false }}">
+<div class="enter" style="display: flex; flex-direction: column; gap: 12px; padding: 18px; border-radius: 12px; background: var(--muted)">
+<div style="display: flex; align-items: center; gap: 8px; font-weight: 600"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>Confira com o Luis por voz ou chat</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; font-family: 'Geist Mono', monospace; font-size: 20px; text-align: center">
+<sc-for list="{{ fingerprint }}" as="g" hint-placeholder-count="6"><span style="padding: 8px 0; background: var(--panel); border: 1px solid var(--border); border-radius: 8px">{{ g }}</span></sc-for>
+</div>
+<div style="display: flex; gap: 10px; flex-wrap: wrap">
+<button class="btn" onClick="{{ confirmPair }}" style="flex: 1 1 200px; height: 44px; border: 0; border-radius: 10px; background: var(--fg); color: var(--bg); font-weight: 600">Os números batem</button>
+<button class="btn" onClick="{{ restartPair }}" style="flex: 1 1 140px; height: 44px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--fg); font-weight: 500">São diferentes</button>
+</div>
+</div>
+</sc-if>
+</section>
+</main>
+</sc-if>
+
+<sc-if value="{{ isApp }}" hint-placeholder-val="{{ false }}">
+<div style="flex-grow: 1; display: flex; flex-wrap: wrap; min-height: 0">
+<nav aria-label="Principal" style="flex: 1 1 220px; max-width: 260px; box-sizing: border-box; padding: 16px 12px; border-right: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; background: var(--panel)">
+<sc-for list="{{ navItems }}" as="n" hint-placeholder-count="3">
+<button class="nav" onClick="{{ n.go }}" aria-current="{{ n.current }}" style="height: 40px; border: 0; border-radius: 10px; padding: 0 12px; display: flex; align-items: center; gap: 10px; text-align: left; background: {{ n.bg }}; color: {{ n.fg }}; font-weight: 500">
+<span style="flex-grow: 1">{{ n.label }}</span>
+<sc-if value="{{ n.hasBadge }}" hint-placeholder-val="{{ false }}"><span style="min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box; border-radius: 999px; background: var(--warnbg); color: var(--warn); font-size: 12px; display: inline-flex; align-items: center; justify-content: center">{{ n.badge }}</span></sc-if>
+</button>
+</sc-for>
+<div style="flex-grow: 1; min-height: 24px"></div>
+<div style="padding: 12px; border: 1px solid var(--border); border-radius: 12px; display: flex; align-items: center; gap: 10px">
+<span style="width: 32px; height: 32px; border-radius: 999px; background: var(--muted); display: inline-flex; align-items: center; justify-content: center; font-weight: 600">L</span>
+<div style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+<span style="font-weight: 500">luis</span>
+<span style="font-size: 12px; color: var(--sub)">pareado · online</span>
+</div>
+</div>
+</nav>
+
+<main style="flex: 999 1 560px; min-width: 0; padding: 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 20px">
+
+<sc-if value="{{ isInbox }}" hint-placeholder-val="{{ true }}">
+<div class="enter" style="display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap">
+<div style="flex-grow: 1">
+<h1 style="margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.02em">Revisões</h1>
+<p style="margin: 4px 0 0; color: var(--sub)">O que chegou do Luis e o que você pediu a ele.</p>
+</div>
+<div role="tablist" style="display: flex; padding: 4px; background: var(--muted); border-radius: 10px">
+<button role="tab" class="seg" onClick="{{ showIn }}" style="height: 32px; padding: 0 14px; border: 0; border-radius: 8px; background: {{ inTabBg }}; color: {{ inTabFg }}; font-weight: 500">Recebidas · {{ inCount }}</button>
+<button role="tab" class="seg" onClick="{{ showOut }}" style="height: 32px; padding: 0 14px; border: 0; border-radius: 8px; background: {{ outTabBg }}; color: {{ outTabFg }}; font-weight: 500">Enviadas · {{ outCount }}</button>
+</div>
+</div>
+<div style="display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-start">
+<div class="enter2" style="flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+<sc-for list="{{ visible }}" as="it" hint-placeholder-count="2">
+<button class="row" onClick="{{ it.open }}" style="text-align: left; padding: 14px; border-radius: 12px; border: 1px solid {{ it.ring }}; background: var(--panel); color: var(--fg); display: flex; flex-direction: column; gap: 8px">
+<span style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--sub); font-family: 'Geist Mono', monospace">{{ it.repo }} {{ it.num }}<span style="flex-grow: 1"></span>{{ it.time }}</span>
+<span style="font-weight: 500; line-height: 1.35">{{ it.title }}</span>
+<span style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+<span style="display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 500; color: {{ it.fgc }}; background: {{ it.bgc }}"><sc-if value="{{ it.reviewing }}" hint-placeholder-val="{{ false }}"><svg class="spin" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.6"></path></svg></sc-if>{{ it.label }}</span>
+<span style="font-size: 12px; color: var(--sub)">{{ it.branch }} · {{ it.modeLabel }}</span>
+</span>
+</button>
+</sc-for>
+<sc-if value="{{ emptyList }}" hint-placeholder-val="{{ false }}">
+<div style="padding: 32px; text-align: center; color: var(--sub); border: 1px dashed var(--border); border-radius: 12px">Nada por aqui ainda.</div>
+</sc-if>
+</div>
+
+<sc-if value="{{ hasSel }}" hint-placeholder-val="{{ true }}">
+<article class="enter3" style="flex: 1.3 1 400px; min-width: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 18px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 12px; color: var(--sub); font-family: 'Geist Mono', monospace">{{ sel.repo }} {{ sel.num }} · {{ sel.dirLabel }}</span>
+<h2 style="margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.3">{{ sel.title }}</h2>
+<span style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 12px">
+<span style="display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 999px; font-weight: 500; color: {{ sel.fgc }}; background: {{ sel.bgc }}">{{ sel.label }}</span>
+<span style="color: var(--sub)">base {{ sel.branch }} · modo {{ sel.modeLabel }}</span>
+</span>
+</div>
+<ol style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column">
+<sc-for list="{{ steps }}" as="st" hint-placeholder-count="4">
+<li style="display: flex; gap: 12px">
+<span style="display: flex; flex-direction: column; align-items: center">
+<span style="width: 22px; height: 22px; box-sizing: border-box; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; background: {{ st.dotBg }}; border: 2px solid {{ st.dotBorder }}; color: #fff; transition: background .3s, border-color .3s">
+<sc-if value="{{ st.done }}" hint-placeholder-val="{{ true }}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg></sc-if>
+<sc-if value="{{ st.spinning }}" hint-placeholder-val="{{ false }}"><svg class="spin" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.6"></path></svg></sc-if>
+</span>
+<sc-if value="{{ st.hasLine }}" hint-placeholder-val="{{ true }}"><span style="width: 2px; flex-grow: 1; min-height: 18px; background: {{ st.line }}; transition: background .3s"></span></sc-if>
+</span>
+<span style="display: flex; flex-direction: column; gap: 2px; padding-bottom: 14px">
+<span style="font-weight: 500; color: {{ st.color }}">{{ st.title }}</span>
+<span style="font-size: 12px; color: var(--sub)">{{ st.detail }}</span>
+</span>
+</li>
+</sc-for>
+</ol>
+<sc-if value="{{ sel.hasBody }}" hint-placeholder-val="{{ true }}">
+<div class="enter" style="padding: 14px; border-radius: 12px; background: var(--muted); display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 12px; font-weight: 500; color: var(--sub)">Comentário publicado · [review por agente]</span>
+<p style="margin: 0; line-height: 1.5">{{ sel.body }}</p>
+</div>
+</sc-if>
+<sc-if value="{{ sel.canRelease }}" hint-placeholder-val="{{ false }}">
+<div class="enter" style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 12px; border: 1px solid var(--warn)">
+<span style="color: var(--warn); font-weight: 500">production está em modo manual: nada é revisado sem você.</span>
+<div style="display: flex; gap: 10px; flex-wrap: wrap">
+<button class="btn" onClick="{{ release }}" style="flex: 1 1 180px; height: 42px; border: 0; border-radius: 10px; background: var(--fg); color: var(--bg); font-weight: 600">Liberar revisão</button>
+<button class="btn" onClick="{{ decline }}" style="flex: 1 1 120px; height: 42px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--fg); font-weight: 500">Recusar</button>
+</div>
+</div>
+</sc-if>
+<a href="{{ sel.url }}" style="font-size: 13px; font-weight: 500; text-decoration: none">Abrir PR no GitHub →</a>
+</article>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ isSend }}" hint-placeholder-val="{{ false }}">
+<div class="enter" style="max-width: 620px; width: 100%; display: flex; flex-direction: column; gap: 20px">
+<div>
+<h1 style="margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.02em">Pedir revisão</h1>
+<p style="margin: 4px 0 0; color: var(--sub)">Cole o link do PR. O agente do Luis revisa e responde aqui.</p>
+</div>
+<section style="background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 16px">
+<label for="pr" style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500">Link do PR
+<input id="pr" class="in" value="{{ prUrl }}" onChange="{{ onPr }}" placeholder="https://github.com/labflix/api/pull/420" style="height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font-family: 'Geist Mono', monospace; font-size: 13px">
+</label>
+<sc-if value="{{ prValid }}" hint-placeholder-val="{{ false }}">
+<div class="enter" style="display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; background: var(--muted)">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"></circle><circle cx="6" cy="18" r="2.5"></circle><circle cx="18" cy="18" r="2.5"></circle><path d="M6 8.5v7M18 15.5V9a3 3 0 0 0-3-3h-3"></path></svg>
+<span style="display: flex; flex-direction: column; gap: 2px">
+<span style="font-weight: 500; font-family: 'Geist Mono', monospace; font-size: 13px">{{ prRepo }} #{{ prNum }}</span>
+<span style="font-size: 12px; color: var(--sub)">Org permitida · título e branch lidos pelo gh no envio</span>
+</span>
+</div>
+</sc-if>
+<sc-if value="{{ prInvalid }}" hint-placeholder-val="{{ false }}">
+<span style="font-size: 13px; color: var(--warn)">Use o link de um pull request do GitHub.</span>
+</sc-if>
+<div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
+<span style="font-size: 13px; color: var(--sub)">Para</span>
+<span style="display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px; font-weight: 500"><span style="width: 8px; height: 8px; border-radius: 999px; background: var(--ok)"></span>luis</span>
+<span style="flex-grow: 1"></span>
+<button class="btn" onClick="{{ sendPr }}" disabled="{{ cannotSend }}" style="height: 42px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--fg); color: var(--bg); font-weight: 600">Pedir revisão</button>
+</div>
+</section>
+<p style="margin: 0; font-size: 12px; color: var(--sub)">Também dá para pedir pelo Claude Code: “pede pro Luis revisar este PR”, pela skill pr-review-exchange.</p>
+</div>
+</sc-if>
+
+<sc-if value="{{ isSettings }}" hint-placeholder-val="{{ false }}">
+<div class="enter" style="max-width: 680px; width: 100%; display: flex; flex-direction: column; gap: 20px">
+<div>
+<h1 style="margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.02em">Ajustes</h1>
+<p style="margin: 4px 0 0; color: var(--sub)">Quanto o agente pode fazer sozinho, por branch de destino.</p>
+</div>
+<section style="background: var(--panel); border: 1px solid var(--border); border-radius: 16px; overflow: hidden">
+<sc-for list="{{ modes }}" as="m" hint-placeholder-count="3">
+<div style="display: flex; align-items: center; gap: 16px; padding: 16px 20px; border-bottom: 1px solid var(--border); flex-wrap: wrap">
+<span style="display: flex; flex-direction: column; gap: 2px; flex-grow: 1">
+<span style="font-weight: 500; font-family: 'Geist Mono', monospace">{{ m.name }}</span>
+<span style="font-size: 12px; color: var(--sub)">{{ m.hint }}</span>
+</span>
+<span role="group" aria-label="Modo de {{ m.name }}" style="display: flex; padding: 3px; background: var(--muted); border-radius: 9px">
+<button class="seg" onClick="{{ m.setAuto }}" aria-pressed="{{ m.isAuto }}" style="height: 30px; padding: 0 12px; border: 0; border-radius: 7px; background: {{ m.autoBg }}; color: {{ m.autoFg }}; font-weight: 500">Automático</button>
+<button class="seg" onClick="{{ m.setManual }}" aria-pressed="{{ m.isManual }}" style="height: 30px; padding: 0 12px; border: 0; border-radius: 7px; background: {{ m.manualBg }}; color: {{ m.manualFg }}; font-weight: 500">Manual</button>
+</span>
+</div>
+</sc-for>
+<sc-for list="{{ switches }}" as="sw" hint-placeholder-count="2">
+<div style="display: flex; align-items: center; gap: 16px; padding: 16px 20px; border-bottom: 1px solid var(--border)">
+<span style="display: flex; flex-direction: column; gap: 2px; flex-grow: 1">
+<span style="font-weight: 500">{{ sw.label }}</span>
+<span style="font-size: 12px; color: var(--sub)">{{ sw.hint }}</span>
+</span>
+<button class="btn track" role="switch" aria-checked="{{ sw.on }}" aria-label="{{ sw.label }}" onClick="{{ sw.toggle }}" style="position: relative; width: 44px; height: 26px; border: 0; border-radius: 999px; background: {{ sw.track }}; padding: 0">
+<span class="knob" style="position: absolute; top: 3px; left: {{ sw.left }}; width: 20px; height: 20px; border-radius: 999px; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3)"></span>
+</button>
+</div>
+</sc-for>
+<div style="display: flex; align-items: center; gap: 16px; padding: 16px 20px; flex-wrap: wrap">
+<span style="display: flex; flex-direction: column; gap: 2px; flex-grow: 1; min-width: 0">
+<span style="font-weight: 500">Relay</span>
+<span style="font-size: 12px; color: var(--sub); font-family: 'Geist Mono', monospace; overflow-wrap: anywhere">{{ relay }}</span>
+</span>
+<button class="btn" onClick="{{ unpair }}" style="height: 36px; padding: 0 14px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--fg); font-weight: 500">Desparear luis</button>
+</div>
+</section>
+</div>
+</sc-if>
+</main>
+</div>
+</sc-if>
+
+<sc-if value="{{ hasToast }}" hint-placeholder-val="{{ false }}">
+<div class="toast" role="status" style="position: absolute; right: 24px; bottom: 24px; display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 12px; background: var(--fg); color: var(--bg); font-weight: 500; box-shadow: 0 18px 40px -16px rgba(0,0,0,.6)">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>
+{{ toast }}
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":true},"accent":{"editor":"color","default":"#6366f1","options":["#6366f1","#10b981","#f97316","#e11d48"]},"startScreen":{"editor":"enum","default":"welcome","options":["welcome","pair","inbox","send","settings"]},"$preview":{"width":1280,"height":820}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.timers = [];
+    this.state = {
+      screen: props.startScreen || 'welcome',
+      nick: 'luis',
+      secret: '',
+      relay: 'https://agentlink-relay.lucasdu4rte.workers.dev',
+      registering: false,
+      pairTab: 'create',
+      peerJoined: false,
+      tab: 'in',
+      sel: 2,
+      prUrl: '',
+      toast: '',
+      modes: { dev: 'auto', homol: 'auto', production: 'manual' },
+      autostart: true,
+      notify: true,
+      items: [
+        { id: 1, dir: 'in', peer: 'luis', title: 'feat(checkout): parcelamento no cartão', repo: 'labflix/api', num: '#412', branch: 'dev', mode: 'auto', status: 'approved', time: 'há 3 min', body: 'Mudança pequena e coberta por testes. Aprovado.' },
+        { id: 2, dir: 'in', peer: 'luis', title: 'fix(auth): renovar o token antes de expirar', repo: 'labflix/web', num: '#188', branch: 'production', mode: 'manual', status: 'waiting', time: 'há 12 min', body: '' },
+        { id: 3, dir: 'out', peer: 'luis', title: 'refactor(catalog): extrair o filtro de preços', repo: 'labflix/api', num: '#415', branch: 'homol', mode: 'auto', status: 'reviewing', time: 'agora', body: '' },
+        { id: 4, dir: 'out', peer: 'luis', title: 'docs: atualizar o README do deploy', repo: 'labflix/infra', num: '#57', branch: 'dev', mode: 'auto', status: 'commented', time: 'ontem', body: 'Faltou citar a variável REGION no passo 3.' }
+      ]
+    };
+  }
+
+  componentDidUpdate(prev) {
+    if (prev.startScreen !== this.props.startScreen && this.props.startScreen) this.setState({ screen: this.props.startScreen });
+  }
+
+  componentWillUnmount() {
+    this.timers.forEach(clearTimeout);
+  }
+
+  later(ms, fn) {
+    this.timers.push(setTimeout(fn, ms));
+  }
+
+  showToast(text) {
+    this.setState({ toast: text });
+    this.later(2600, () => this.setState({ toast: '' }));
+  }
+
+  setItem(id, patch) {
+    this.setState({ items: this.state.items.map((it) => (it.id === id ? { ...it, ...patch } : it)) });
+  }
+
+  segment(active) {
+    return active ? { bg: 'var(--panel)', fg: 'var(--fg)' } : { bg: 'transparent', fg: 'var(--sub)' };
+  }
+
+  parsePr() {
+    const match = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/.exec(this.state.prUrl.trim());
+    if (!match) return null;
+    return { repo: match[1] + '/' + match[2], num: match[3] };
+  }
+
+  stepsFor(it) {
+    const doneByStatus = { sent: 1, waiting: 1, declined: 1, reviewing: 2, approved: 4, commented: 4 };
+    const done = doneByStatus[it.status];
+    const base = [
+      { title: it.dir === 'in' ? 'Pedido recebido de ' + it.peer : 'Pedido entregue a ' + it.peer, detail: 'Mensagem cifrada de ponta a ponta' },
+      { title: 'Diff lido pelo agentlink', detail: 'O revisor não tem ferramentas nem token' },
+      { title: 'Claude revisou', detail: 'Veredito em JSON, conferido pelo CLI' },
+      { title: 'Publicado no GitHub', detail: 'Preso ao commit que foi revisado' }
+    ];
+    if (it.status === 'waiting') base[1] = { title: 'Aguardando sua liberação', detail: 'Branch em modo manual' };
+    if (it.status === 'declined') base[1] = { title: 'Recusado por você', detail: 'O Luis foi avisado' };
+    return base.map((step, index) => {
+      const isDone = index < done;
+      const isCurrent = index === done && it.status !== 'declined';
+      return {
+        ...step,
+        done: isDone,
+        spinning: isCurrent && it.status === 'reviewing',
+        dotBg: isDone ? 'var(--accent)' : 'transparent',
+        dotBorder: isDone || isCurrent ? 'var(--accent)' : 'var(--border)',
+        color: isDone || isCurrent ? 'var(--fg)' : 'var(--sub)',
+        hasLine: index < base.length - 1,
+        line: index < done - 1 ? 'var(--accent)' : 'var(--border)'
+      };
+    });
+  }
+
+  renderVals() {
+    const s = this.state;
+    const tones = {
+      approved: ['var(--ok)', 'var(--okbg)', 'Aprovado'],
+      commented: ['var(--info)', 'var(--infobg)', 'Comentado'],
+      waiting: ['var(--warn)', 'var(--warnbg)', 'Aguardando você'],
+      reviewing: ['var(--fg)', 'var(--muted)', 'Revisando'],
+      sent: ['var(--sub)', 'var(--muted)', 'Enviado'],
+      declined: ['var(--sub)', 'var(--muted)', 'Recusado']
+    };
+    const decorate = (it) => ({
+      ...it,
+      fgc: tones[it.status][0],
+      bgc: tones[it.status][1],
+      label: tones[it.status][2],
+      reviewing: it.status === 'reviewing',
+      ring: it.id === s.sel ? 'var(--accent)' : 'var(--border)',
+      dirLabel: it.dir === 'in' ? 'de ' + it.peer : 'para ' + it.peer,
+      modeLabel: it.mode === 'auto' ? 'automático' : 'manual',
+      hasBody: it.body !== '',
+      canRelease: it.dir === 'in' && it.status === 'waiting',
+      url: 'https://github.com/' + it.repo + '/pull/' + it.num.slice(1),
+      open: () => this.setState({ sel: it.id })
+    });
+    const inTab = s.items.filter((it) => it.dir === s.tab);
+    const selected = inTab.find((it) => it.id === s.sel) || inTab[0];
+    const waitingCount = s.items.filter((it) => it.dir === 'in' && it.status === 'waiting').length;
+    const pr = this.parsePr();
+    const go = (screen) => () => this.setState({ screen });
+    const nav = [
+      { key: 'inbox', label: 'Revisões', badge: waitingCount },
+      { key: 'send', label: 'Pedir revisão', badge: 0 },
+      { key: 'settings', label: 'Ajustes', badge: 0 }
+    ];
+    const tabIn = this.segment(s.tab === 'in');
+    const tabOut = this.segment(s.tab === 'out');
+    const tabCreate = this.segment(s.pairTab === 'create');
+    const tabJoin = this.segment(s.pairTab === 'join');
+    const isApp = ['inbox', 'send', 'settings'].includes(s.screen);
+
+    return {
+      rootClass: (this.props.dark ?? true) ? 'al dark' : 'al',
+      accent: this.props.accent ?? '#6366f1',
+      connected: isApp || s.screen === 'pair',
+      isWelcome: s.screen === 'welcome',
+      isPair: s.screen === 'pair',
+      isApp,
+      isInbox: s.screen === 'inbox',
+      isSend: s.screen === 'send',
+      isSettings: s.screen === 'settings',
+
+      checks: [
+        { name: 'GitHub CLI', detail: 'autenticado como luoduarte' },
+        { name: 'Claude Code', detail: 'encontrado no PATH' },
+        { name: 'Cofre de chaves', detail: 'disponível' }
+      ],
+      nick: s.nick,
+      secret: s.secret,
+      relay: s.relay,
+      onNick: (e) => this.setState({ nick: e.target.value }),
+      onSecret: (e) => this.setState({ secret: e.target.value }),
+      onRelay: (e) => this.setState({ relay: e.target.value }),
+      registering: s.registering,
+      registerLabel: s.registering ? 'Registrando…' : 'Registrar este dispositivo',
+      register: () => {
+        if (s.registering) return;
+        this.setState({ registering: true });
+        this.later(1100, () => this.setState({ registering: false, screen: 'pair' }));
+      },
+
+      showCreate: s.pairTab === 'create',
+      showJoin: s.pairTab === 'join' && !s.peerJoined,
+      createTabBg: tabCreate.bg,
+      createTabFg: tabCreate.fg,
+      joinTabBg: tabJoin.bg,
+      joinTabFg: tabJoin.fg,
+      pairCreate: () => this.setState({ pairTab: 'create', peerJoined: false }),
+      pairJoin: () => this.setState({ pairTab: 'join', peerJoined: false }),
+      waitingPeer: !s.peerJoined,
+      peerJoined: s.peerJoined,
+      peerJoin: () => this.setState({ peerJoined: true }),
+      fingerprint: ['48213', '90127', '55302', '18846', '07731', '62290'],
+      confirmPair: () => {
+        this.setState({ screen: 'inbox' });
+        this.showToast('Pareado com luis');
+      },
+      restartPair: () => this.setState({ peerJoined: false, pairTab: 'create' }),
+
+      navItems: nav.map((n) => ({
+        ...n,
+        hasBadge: n.badge > 0,
+        current: s.screen === n.key ? 'page' : 'false',
+        bg: s.screen === n.key ? 'var(--muted)' : 'transparent',
+        fg: s.screen === n.key ? 'var(--fg)' : 'var(--sub)',
+        go: go(n.key)
+      })),
+
+      inCount: s.items.filter((it) => it.dir === 'in').length,
+      outCount: s.items.filter((it) => it.dir === 'out').length,
+      inTabBg: tabIn.bg,
+      inTabFg: tabIn.fg,
+      outTabBg: tabOut.bg,
+      outTabFg: tabOut.fg,
+      showIn: () => this.setState({ tab: 'in' }),
+      showOut: () => this.setState({ tab: 'out' }),
+      visible: inTab.map(decorate),
+      emptyList: inTab.length === 0,
+      hasSel: selected !== undefined,
+      sel: selected ? decorate(selected) : {},
+      steps: selected ? this.stepsFor(selected) : [],
+      release: () => {
+        if (!selected) return;
+        this.setItem(selected.id, { status: 'reviewing', time: 'agora' });
+        this.later(2400, () => {
+          this.setItem(selected.id, { status: 'approved', body: 'Renovação antecipada correta e com teste do caso de borda. Aprovado.' });
+          this.showToast('Revisão publicada no GitHub');
+        });
+      },
+      decline: () => {
+        if (!selected) return;
+        this.setItem(selected.id, { status: 'declined' });
+        this.showToast('Pedido recusado. O Luis foi avisado');
+      },
+
+      prUrl: s.prUrl,
+      onPr: (e) => this.setState({ prUrl: e.target.value }),
+      prValid: pr !== null,
+      prInvalid: pr === null && s.prUrl.trim() !== '',
+      prRepo: pr ? pr.repo : '',
+      prNum: pr ? pr.num : '',
+      cannotSend: pr === null,
+      sendPr: () => {
+        if (!pr) return;
+        const id = Date.now();
+        const item = { id, dir: 'out', peer: 'luis', title: 'PR #' + pr.num + ' em ' + pr.repo, repo: pr.repo, num: '#' + pr.num, branch: 'dev', mode: 'auto', status: 'sent', time: 'agora', body: '' };
+        this.setState({ items: [item, ...s.items], screen: 'inbox', tab: 'out', sel: id, prUrl: '' });
+        this.showToast('Pedido enviado ao luis');
+        this.later(1400, () => this.setItem(id, { status: 'reviewing' }));
+        this.later(4200, () => {
+          this.setItem(id, { status: 'approved', body: 'Sem problemas no diff. Aprovado.' });
+          this.showToast('O Luis aprovou o PR #' + pr.num);
+        });
+      },
+
+      modes: ['dev', 'homol', 'production'].map((name) => {
+        const mode = s.modes[name];
+        const auto = this.segment(mode === 'auto');
+        const manual = this.segment(mode === 'manual');
+        const set = (value) => () => this.setState({ modes: { ...s.modes, [name]: value } });
+        return {
+          name,
+          hint: mode === 'auto' ? 'O agente revisa e publica sozinho' : 'Espera você liberar cada pedido',
+          isAuto: mode === 'auto',
+          isManual: mode === 'manual',
+          autoBg: auto.bg,
+          autoFg: auto.fg,
+          manualBg: manual.bg,
+          manualFg: manual.fg,
+          setAuto: set('auto'),
+          setManual: set('manual')
+        };
+      }),
+      switches: [
+        { key: 'autostart', label: 'Iniciar com o sistema', hint: 'Mantém o agentlink ouvindo em segundo plano' },
+        { key: 'notify', label: 'Notificações', hint: 'Avisa quando um pedido espera por você' }
+      ].map((sw) => ({
+        ...sw,
+        on: s[sw.key],
+        track: s[sw.key] ? 'var(--accent)' : 'var(--border)',
+        left: s[sw.key] ? '21px' : '3px',
+        toggle: () => this.setState({ [sw.key]: !s[sw.key] })
+      })),
+      unpair: () => {
+        this.setState({ screen: 'pair', peerJoined: false, pairTab: 'create' });
+      },
+
+      hasToast: s.toast !== '',
+      toast: s.toast
+    };
+  }
+}
+</script>
+</body>
+</html>
