@@ -50,11 +50,31 @@ function dispatcherFor(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): Dispa
   return isWsl(env) ? notifyThroughWindowsHost : notifyThroughDesktop
 }
 
+export const DESKTOP_APP_PROCESS = 'agentlink-desktop'
+
+async function windowsProcessRunning(exec: Exec, tasklist: string): Promise<boolean> {
+  const image = `${DESKTOP_APP_PROCESS}.exe`
+  const { stdout } = await exec(tasklist, ['/FI', `IMAGENAME eq ${image}`, '/NH'], { timeoutMs: NOTIFY_TIMEOUT_MS })
+  return stdout.toLowerCase().includes(image)
+}
+
+async function desktopAppRunning(exec: Exec, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): Promise<boolean> {
+  try {
+    if (platform === 'darwin') return (await exec('pgrep', ['-x', DESKTOP_APP_PROCESS], { timeoutMs: NOTIFY_TIMEOUT_MS })).code === 0
+    if (platform === 'win32') return await windowsProcessRunning(exec, 'tasklist')
+    if (platform === 'linux' && isWsl(env)) return await windowsProcessRunning(exec, 'tasklist.exe')
+    return false
+  } catch {
+    return false
+  }
+}
+
 export function createNotifier(platform: NodeJS.Platform = process.platform, exec: Exec = defaultExec, env: NodeJS.ProcessEnv = process.env): Notifier {
   const dispatch = dispatcherFor(platform, env)
   return {
     notify: async (title, body) => {
       if (dispatch === undefined) return
+      if (await desktopAppRunning(exec, platform, env)) return
       try {
         await dispatch(exec, title, body)
       } catch {}

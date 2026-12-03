@@ -23,6 +23,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { errorText, openExternal, runChecked, runJson, watchRunning, type MessageView, type Status } from './cli'
+import { notifyNew } from './notifications'
 import { PairDialog } from './PairDialog'
 import { Avatar, Button, Card, Chip, Fingerprint, IconButton, Segmented, useToast } from './ui'
 
@@ -63,9 +64,14 @@ export function Home({ initial }: { initial: Ready }) {
   const [focusPeer, setFocusPeer] = useState<string | null>(null)
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set())
 
+  const seen = useRef<MessageView[] | null>(null)
+
   const refreshHistory = useCallback(async () => {
     try {
-      setMessages(await runJson<MessageView[]>(['history', '--json']))
+      const current = await runJson<MessageView[]>(['history', '--json'])
+      void notifyNew(seen.current, current)
+      seen.current = current
+      setMessages(current)
     } catch {
       return
     }

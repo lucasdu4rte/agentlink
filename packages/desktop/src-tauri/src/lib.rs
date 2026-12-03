@@ -348,6 +348,7 @@ fn open_external(url: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .manage(Streams::default())
         .invoke_handler(tauri::generate_handler![locate_cli, install_cli, cli, cli_stream, cli_cancel, watch_running, open_external])
         .run(tauri::generate_context!())

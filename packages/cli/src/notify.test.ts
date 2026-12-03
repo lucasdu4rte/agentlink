@@ -8,8 +8,14 @@ interface Call {
   options: ExecOptions | undefined
 }
 
-function recordingExec(calls: Call[]) {
+const APP_PROBES = ['pgrep', 'tasklist', 'tasklist.exe']
+
+function recordingExec(calls: Call[], appRunning = false) {
   return async (command: string, args: string[], options?: ExecOptions) => {
+    if (APP_PROBES.includes(command)) {
+      if (command === 'pgrep') return { code: appRunning ? 0 : 1, stdout: '', stderr: '' }
+      return { code: 0, stdout: appRunning ? 'agentlink-desktop.exe  4242 Console  1  90.000 K' : 'INFO: No tasks are running', stderr: '' }
+    }
     calls.push({ command, args, options })
     return { code: 0, stdout: '', stderr: '' }
   }
@@ -93,4 +99,33 @@ test('a failing command never throws', async () => {
   })
 
   await expect(notifier.notify('title', 'body')).resolves.toBeUndefined()
+})
+
+test('macOS leaves the notification to the desktop app when it is running', async () => {
+  const calls: Call[] = []
+  await createNotifier('darwin', recordingExec(calls, true)).notify('title', 'body')
+  expect(calls).toEqual([])
+})
+
+test('Windows leaves the notification to the desktop app when it is running', async () => {
+  const calls: Call[] = []
+  await createNotifier('win32', recordingExec(calls, true)).notify('title', 'body')
+  expect(calls).toEqual([])
+})
+
+test('WSL asks the Windows host whether the desktop app is running', async () => {
+  const calls: Call[] = []
+  await createNotifier('linux', recordingExec(calls, true), { WSL_DISTRO_NAME: 'Ubuntu' }).notify('title', 'body')
+  expect(calls).toEqual([])
+})
+
+test('a failing app probe still shows the notification', async () => {
+  const calls: Call[] = []
+  const exec = async (command: string, args: string[], options?: ExecOptions) => {
+    if (command === 'pgrep') throw new Error('spawn failed')
+    calls.push({ command, args, options })
+    return { code: 0, stdout: '', stderr: '' }
+  }
+  await createNotifier('darwin', exec).notify('title', 'body')
+  expect(calls.map((call) => call.command)).toEqual(['osascript'])
 })
