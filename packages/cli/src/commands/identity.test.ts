@@ -404,3 +404,71 @@ test('init rejects http for a non-loopback host with exit 2', async () => {
   expect(lucas.stderr.join('\n')).toContain('https')
   expect(await lucas.deps.keys.load()).toBeNull()
 })
+
+async function jsonEvent(from: Device, event: string): Promise<Record<string, string>> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    for (const line of from.stdout) {
+      if (!line.startsWith('{')) continue
+      const parsed = JSON.parse(line) as Record<string, string>
+      if (parsed.event === event) return parsed
+    }
+    await Bun.sleep(1)
+  }
+  throw new Error(`no ${event} event printed`)
+}
+
+test('pair with --github and --json pairs without prompting and prints JSON events', async () => {
+  const lucas = await initialized('lucas')
+  const luis = await initialized('luis')
+
+  const creating = lucas.run('pair', 'create', '--github', 'luis-gh', '--json')
+  const code = await jsonEvent(lucas, 'code')
+  expect(code).toMatchObject({ handle: 'lucas' })
+  expect(code.code).toMatch(/^\d{6}$/)
+  expect(await luis.run('pair', 'join', 'lucas', code.code!, '--github', 'lucas-gh', '--json')).toBe(0)
+  expect(await creating).toBe(0)
+
+  const lucasPaired = await jsonEvent(lucas, 'paired')
+  const luisPaired = await jsonEvent(luis, 'paired')
+  expect(lucasPaired).toMatchObject({ peer: 'luis', githubLogin: 'luis-gh' })
+  expect(luisPaired).toMatchObject({ peer: 'lucas', githubLogin: 'lucas-gh' })
+  expect(lucasPaired.fingerprint).toBe(luisPaired.fingerprint!)
+  expect(lucas.prompts).toEqual([])
+  expect(luis.prompts).toEqual([])
+  expect(lucas.config().peers.luis?.githubLogin).toBe('luis-gh')
+})
+
+test('pair rejects an invalid --github login before touching the relay', async () => {
+  const lucas = await initialized('lucas')
+  expect(await lucas.run('pair', 'create', '--github', 'not valid')).toBe(2)
+  expect(lucas.stderr.join('\n')).toContain('Login do GitHub inválido')
+})
+
+test('status --json reports an uninitialized device without failing', async () => {
+  const fresh = device()
+  expect(await fresh.run('status', '--json')).toBe(0)
+  expect(JSON.parse(fresh.stdout.join('\n'))).toEqual({ initialized: false })
+})
+
+test('status --json reports handle, connection, peers and counts', async () => {
+  const lucas = await initialized('lucas')
+  const luis = await initialized('luis')
+  const creating = lucas.run('pair', 'create', '--github', 'luis-gh', '--json')
+  await luis.run('pair', 'join', 'lucas', (await jsonEvent(lucas, 'code')).code!, '--github', 'lucas-gh')
+  await creating
+  const { fingerprint } = await jsonEvent(lucas, 'paired')
+  const store = await lucas.deps.store()
+  store.insert({ id: '01A', direction: 'in', peer: 'luis', payload: null, state: 'pending' })
+  lucas.stdout.length = 0
+
+  expect(await lucas.run('status', '--json')).toBe(0)
+
+  expect(JSON.parse(lucas.stdout.join('\n'))).toEqual({
+    initialized: true,
+    handle: 'lucas',
+    relayUrl: RELAY_URL,
+    connection: { ok: true, pending: 0 },
+    peers: [{ handle: 'luis', githubLogin: 'luis-gh', fingerprint }],
+    messages: { pending: 1, processing: 0, done: 0, failed: 0, unsupported: 0 },
+  })
+})

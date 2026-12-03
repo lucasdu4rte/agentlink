@@ -3,10 +3,10 @@ import type { Deps } from '../deps'
 import { CliError, UsageError } from '../errors'
 import { RelayError } from '../relay-client'
 import { parseCommand, requirePositionals } from './args'
-import { openSession, rememberPeer, type Session } from './session'
+import { openSession, rememberPeer, validGithubLogin, type PairOutput, type Session } from './session'
 
-const CREATE_USAGE = 'Uso: agentlink pair create'
-const JOIN_USAGE = 'Uso: agentlink pair join <apelido> <código>'
+const CREATE_USAGE = 'Uso: agentlink pair create [--github <login>] [--json]'
+const JOIN_USAGE = 'Uso: agentlink pair join <apelido> <código> [--github <login>] [--json]'
 const PAIR_USAGE = `${CREATE_USAGE}\n${JOIN_USAGE}`
 const PAIRING_CODE = /^\d{6}$/
 
@@ -41,30 +41,44 @@ async function waitForNewPeer(deps: Deps, session: Session, knownPeers: PublicId
   throw new CliError('Tempo esgotado: ninguém usou o código. Rode `agentlink pair create` para gerar outro.')
 }
 
+const PAIR_OPTIONS = { github: { type: 'string' }, json: { type: 'boolean' } } as const
+
+function pairOutput(values: { github?: string; json?: boolean }, usage: string): PairOutput {
+  if (values.github !== undefined && !validGithubLogin(values.github)) throw new UsageError(`Login do GitHub inválido: ${values.github}\n${usage}`)
+  return { githubLogin: values.github, json: values.json === true }
+}
+
 async function pairCreate(args: string[], deps: Deps): Promise<void> {
-  const { positionals } = parseCommand(args, {}, CREATE_USAGE)
+  const { positionals, values } = parseCommand(args, PAIR_OPTIONS, CREATE_USAGE)
   requirePositionals(positionals, 0, CREATE_USAGE)
+  const output = pairOutput(values, CREATE_USAGE)
   const session = await openSession(deps)
   const relayPeers = await session.client.listPeers()
   const knownPeers = relayPeers.filter((peer) => Object.hasOwn(session.config.peers, peer.handle))
   const { code, expiresAt } = await session.client.createPairing()
+  if (output.json) deps.stdout(JSON.stringify({ event: 'code', code, expiresAt, handle: session.config.handle }))
+  else printCode(deps, session, code, expiresAt)
+  const peer = await waitForNewPeer(deps, session, knownPeers)
+  await rememberPeer(deps, session, peer, output)
+}
+
+function printCode(deps: Deps, session: Session, code: string, expiresAt: string): void {
   deps.stdout(`Código de pareamento: ${code}`)
   deps.stdout(`Válido até ${formatLocalTime(expiresAt)}. Peça para a outra pessoa rodar:`)
   deps.stdout(`  agentlink pair join ${session.config.handle} ${code}`)
   deps.stdout('Aguardando a outra pessoa...')
-  const peer = await waitForNewPeer(deps, session, knownPeers)
-  await rememberPeer(deps, session, peer)
 }
 
 async function pairJoin(args: string[], deps: Deps): Promise<void> {
-  const { positionals } = parseCommand(args, {}, JOIN_USAGE)
+  const { positionals, values } = parseCommand(args, PAIR_OPTIONS, JOIN_USAGE)
   const [ownerHandle, code] = requirePositionals(positionals, 2, JOIN_USAGE) as [string, string]
+  const output = pairOutput(values, JOIN_USAGE)
   if (!HANDLE_PATTERN.test(ownerHandle)) throw new UsageError(`Apelido inválido: ${ownerHandle}\n${JOIN_USAGE}`)
   if (!PAIRING_CODE.test(code)) throw new UsageError(`O código de pareamento tem 6 dígitos.\n${JOIN_USAGE}`)
   const session = await openSession(deps)
   const owner = await session.client.redeemPairing(ownerHandle, code)
   await session.client.putPeer(owner.handle)
-  await rememberPeer(deps, session, owner)
+  await rememberPeer(deps, session, owner, output)
 }
 
 export async function pair(args: string[], deps: Deps): Promise<void> {

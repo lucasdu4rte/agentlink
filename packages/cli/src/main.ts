@@ -28,10 +28,12 @@ const USAGE = `Uso: agentlink <comando>
 
 Comandos:
   init <apelido> --relay <url>   registra este dispositivo no relay
-  pair create                    gera um código para parear com outra pessoa
-  pair join <apelido> <código>   pareia usando o código da outra pessoa
+  pair create [--github <login>] [--json]
+                                 gera um código para parear com outra pessoa
+  pair join <apelido> <código> [--github <login>] [--json]
+                                 pareia usando o código da outra pessoa
   unpair <par>                   desfaz o pareamento
-  status                         mostra o estado local e a conexão com o relay
+  status [--json]                mostra o estado local e a conexão com o relay
   send <par> review-request --pr <url>...
                                  pede revisão de um ou mais PRs
   inbox [--json]                 recebe mensagens do relay e lista as pendentes

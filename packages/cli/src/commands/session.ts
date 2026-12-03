@@ -35,12 +35,26 @@ async function askGithubLogin(deps: Deps, peerHandle: string): Promise<string> {
   throw new CliError(`Login do GitHub de ${peerHandle} não informado. O pareamento já existe no relay, mas não foi gravado aqui. Rode \`agentlink unpair ${peerHandle}\` e refaça o pareamento.`)
 }
 
-export async function rememberPeer(deps: Deps, session: Session, peer: PublicIdentity): Promise<void> {
-  const githubLogin = await askGithubLogin(deps, peer.handle)
+export interface PairOutput {
+  githubLogin?: string
+  json: boolean
+}
+
+export function validGithubLogin(value: string): boolean {
+  return GITHUB_LOGIN.test(value)
+}
+
+export async function rememberPeer(deps: Deps, session: Session, peer: PublicIdentity, output: PairOutput = { json: false }): Promise<void> {
+  const githubLogin = output.githubLogin ?? (await askGithubLogin(deps, peer.handle))
   const peers = { ...session.config.peers, [peer.handle]: { githubLogin, signPublic: peer.signPublic, boxPublic: peer.boxPublic } }
   deps.config.save({ ...session.config, peers })
+  const sharedFingerprint = fingerprint(session.self, peer)
+  if (output.json) {
+    deps.stdout(JSON.stringify({ event: 'paired', peer: peer.handle, githubLogin, fingerprint: sharedFingerprint }))
+    return
+  }
   deps.stdout(`Pareado com ${peer.handle} (GitHub: ${githubLogin}).`)
-  deps.stdout(`Fingerprint: ${fingerprint(session.self, peer)}`)
+  deps.stdout(`Fingerprint: ${sharedFingerprint}`)
   deps.stdout('Compare os seis grupos com o que aparece para a outra pessoa, por outro canal (voz ou chat).')
   deps.stdout(`Se qualquer grupo for diferente, rode \`agentlink unpair ${peer.handle}\`.`)
 }
