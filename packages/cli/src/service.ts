@@ -4,10 +4,11 @@ import { dirname, join } from 'node:path'
 import type { Deps } from './deps'
 import { CliError } from './errors'
 import { defaultExec, type Exec } from './github'
+import { isWsl } from './notify'
 import { ensurePrivateDir } from './private-files'
+import { installNativeAutostart, installWslAutostart, uninstallNativeAutostart, uninstallWslAutostart } from './windows-autostart'
 
 export const SERVICE_LABEL = 'co.agentlink.watch'
-export const SCHEDULED_TASK_NAME = 'agentlink-watch'
 export const SYSTEMD_UNIT_NAME = 'agentlink-watch.service'
 
 export interface ServiceHost {
@@ -37,7 +38,6 @@ function escapeXml(text: string): string {
 }
 
 const FALLBACK_PATH = '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
-const UNSAFE_WINDOWS_HOME = /["&|<>^%]/
 const BOOTSTRAP_ATTEMPTS = 3
 const BOOTSTRAP_PAUSE_MS = 1000
 
@@ -97,12 +97,6 @@ ${environmentVariablesXml(environment)}  <key>StandardOutPath</key>
 `
 }
 
-export function scheduledTaskArgs(executablePath: string, agentlinkHome?: string): string[] {
-  const action =
-    agentlinkHome === undefined ? `"${executablePath}" watch` : `cmd /c "set AGENTLINK_HOME=${agentlinkHome}&& "${executablePath}" watch"`
-  return ['/Create', '/TN', SCHEDULED_TASK_NAME, '/SC', 'ONLOGON', '/RL', 'LIMITED', '/F', '/TR', action]
-}
-
 function systemdQuote(value: string): string {
   return `"${value.replace(/[\\"]/g, (char) => `\\${char}`).replace(/%/g, '%%')}"`
 }
@@ -149,8 +143,7 @@ function unsupportedPlatform(): CliError {
   return new CliError('A instalação do serviço só é suportada no macOS, no Linux e no Windows.')
 }
 
-const SYSTEMD_UNAVAILABLE =
-  'O systemd do usuário não está disponível. No WSL, ative-o com "[boot]" e "systemd=true" em /etc/wsl.conf e rode "wsl --shutdown" no Windows; ou deixe "agentlink watch" aberto num terminal.'
+const SYSTEMD_UNAVAILABLE = 'O systemd do usuário não está disponível. Deixe "agentlink watch" aberto num terminal.'
 
 async function systemdUserIsRunning(host: ServiceHost): Promise<boolean> {
   try {
@@ -158,6 +151,17 @@ async function systemdUserIsRunning(host: ServiceHost): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+async function installLinuxService(deps: Deps, host: ServiceHost): Promise<void> {
+  if (!isWsl(deps.env)) return installSystemdUnit(deps, host)
+  if (existsSync(systemdUnitPath(host, deps.env))) await uninstallSystemdUnit(deps, host)
+  await installWslAutostart(deps, host, serviceEnvironment(deps.env))
+}
+
+async function uninstallLinuxService(deps: Deps, host: ServiceHost): Promise<void> {
+  if (isWsl(deps.env)) await uninstallWslAutostart(deps, host)
+  await uninstallSystemdUnit(deps, host)
 }
 
 async function installSystemdUnit(deps: Deps, host: ServiceHost): Promise<void> {
@@ -179,7 +183,7 @@ async function uninstallSystemdUnit(deps: Deps, host: ServiceHost): Promise<void
 
 type ServiceManager = { install(deps: Deps, host: ServiceHost): Promise<void>; uninstall(deps: Deps, host: ServiceHost): Promise<void> }
 
-async function runChecked(host: ServiceHost, command: string, args: string[]): Promise<void> {
+export async function runChecked(host: ServiceHost, command: string, args: string[]): Promise<void> {
   const result = await host.exec(command, args)
   if (result.code === 0) return
   const detail = result.stderr.trim()
@@ -206,13 +210,8 @@ async function bootstrapWithRetry(deps: Deps, host: ServiceHost, path: string): 
   await runChecked(host, 'launchctl', args)
 }
 
-async function installScheduledTask(deps: Deps, host: ServiceHost): Promise<void> {
-  const { agentlinkHome } = serviceEnvironment(deps.env)
-  if (agentlinkHome !== undefined && UNSAFE_WINDOWS_HOME.test(agentlinkHome)) {
-    throw new CliError('AGENTLINK_HOME contém caracteres não suportados no Windows (" & | < > ^ %). Use outro diretório.')
-  }
-  await runChecked(host, 'schtasks', scheduledTaskArgs(host.executablePath, agentlinkHome))
-  await runChecked(host, 'schtasks', ['/Run', '/TN', SCHEDULED_TASK_NAME])
+async function installWindowsService(deps: Deps, host: ServiceHost): Promise<void> {
+  await installNativeAutostart(deps, host, serviceEnvironment(deps.env))
 }
 
 async function uninstallLaunchAgent(_deps: Deps, host: ServiceHost): Promise<void> {
@@ -221,14 +220,11 @@ async function uninstallLaunchAgent(_deps: Deps, host: ServiceHost): Promise<voi
   if (existsSync(path)) rmSync(path)
 }
 
-async function uninstallScheduledTask(_deps: Deps, host: ServiceHost): Promise<void> {
-  await host.exec('schtasks', ['/Delete', '/TN', SCHEDULED_TASK_NAME, '/F'])
-}
 
 const SERVICE_MANAGERS: Partial<Record<NodeJS.Platform, ServiceManager>> = {
   darwin: { install: installLaunchAgent, uninstall: uninstallLaunchAgent },
-  linux: { install: installSystemdUnit, uninstall: uninstallSystemdUnit },
-  win32: { install: installScheduledTask, uninstall: uninstallScheduledTask },
+  linux: { install: installLinuxService, uninstall: uninstallLinuxService },
+  win32: { install: installWindowsService, uninstall: uninstallNativeAutostart },
 }
 
 function serviceManagerFor(platform: NodeJS.Platform): ServiceManager {

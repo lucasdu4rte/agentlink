@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { service } from './commands/service'
 import type { Exec } from './github'
-import { installService, launchdPlist, serviceEnvironment, scheduledTaskArgs, SERVICE_LABEL, systemdUnit, type ServiceHost } from './service'
+import { installService, launchdPlist, serviceEnvironment, SERVICE_LABEL, systemdUnit, type ServiceHost } from './service'
+import { nativeWatchScript, RUN_KEY, wslWatchScript } from './windows-autostart'
 import { createFakeRelay } from '../test/fake-relay'
 import { createDevice, type Device } from '../test/harness'
 
@@ -51,10 +52,18 @@ test('plist escapes a path with & and spaces', () => {
   expect(plist).not.toContain('a & b')
 })
 
-test('scheduled task runs at logon for the current user with the quoted exe path', () => {
-  expect(scheduledTaskArgs('C:\\Program Files\\agentlink\\agentlink.exe')).toEqual([
-    '/Create', '/TN', 'agentlink-watch', '/SC', 'ONLOGON', '/RL', 'LIMITED', '/F', '/TR', '"C:\\Program Files\\agentlink\\agentlink.exe" watch',
-  ])
+test('the Windows watch script loops "<exe> watch" with a pause between restarts', () => {
+  expect(nativeWatchScript('C:\\Program Files\\agentlink\\agentlink.exe')).toBe(
+    '@echo off\r\n:loop\r\n"C:\\Program Files\\agentlink\\agentlink.exe" watch\r\nping -n 31 127.0.0.1 >nul\r\ngoto loop\r\n',
+  )
+})
+
+test('the WSL watch script carries PATH and AGENTLINK_HOME, shell-quoted, and loops watch', () => {
+  const script = wslWatchScript("/home/luis/it's/agentlink", { path: '/usr/bin:/mnt/c/Program Files/x', agentlinkHome: '/data/al' })
+
+  expect(script).toBe(
+    "#!/bin/sh\nexport PATH='/usr/bin:/mnt/c/Program Files/x'\nexport AGENTLINK_HOME='/data/al'\nwhile :; do\n  '/home/luis/it'\\''s/agentlink' watch\n  sleep 30\ndone\n",
+  )
 })
 
 test('install on an unsupported platform exits 1 with a clear message', async () => {
@@ -106,7 +115,7 @@ test('install on Linux honours XDG_CONFIG_HOME', async () => {
   expect(existsSync(join(configHome, 'systemd', 'user', 'agentlink-watch.service'))).toBe(true)
 })
 
-test('install on Linux without a user systemd explains the WSL setting and writes nothing', async () => {
+test('install on Linux without a user systemd says to keep watch open and writes nothing', async () => {
   const unavailable: Exec[] = [
     async () => ({ code: 1, stdout: '', stderr: 'Failed to connect to bus' }),
     async () => {
@@ -117,7 +126,6 @@ test('install on Linux without a user systemd explains the WSL setting and write
     const failure = await service(['install'], linuxDeps(), hostFor({ platform: 'linux', exec })).catch((error) => error)
 
     expect(failure.exitCode).toBe(1)
-    expect(failure.message).toContain('/etc/wsl.conf')
     expect(failure.message).toContain('agentlink watch')
   }
   expect(existsSync(unitFile())).toBe(false)
@@ -149,14 +157,41 @@ test('install on macOS writes the plist, creates the log dir and bootstraps the 
   ])
 })
 
-test('install on Windows creates and starts the scheduled task', async () => {
+test('install on Windows registers a per-user Run entry and starts watch hidden, without schtasks /Create', async () => {
   const exe = 'C:\\Program Files\\agentlink\\agentlink.exe'
   await service(['install'], device.deps, hostFor({ platform: 'win32', executablePath: exe }))
 
-  expect(calls).toEqual([
-    { command: 'schtasks', args: scheduledTaskArgs(exe) },
-    { command: 'schtasks', args: ['/Run', '/TN', 'agentlink-watch'] },
-  ])
+  const script = join(device.deps.configDir, 'watch.cmd')
+  expect(readFileSync(script, 'utf8')).toContain(`"${exe}" watch`)
+  expect(calls.map((call) => call.command)).toEqual(['schtasks', 'powershell', 'reg', 'powershell'])
+  expect(calls[0]?.args).toEqual(['/Delete', '/TN', 'agentlink-watch', '/F'])
+  expect(calls[2]?.args).toEqual(['add', RUN_KEY, '/v', 'agentlink', '/t', 'REG_SZ', '/d', `conhost.exe --headless cmd.exe /d /c ${script}`, '/f'])
+  expect(calls[3]?.args.at(-1)).toBe(`Start-Process -WindowStyle Hidden -FilePath 'conhost.exe' -ArgumentList '--headless','cmd.exe','/d','/c','${script}'`)
+  expect(RUN_KEY.startsWith('HKCU\\')).toBe(true)
+})
+
+test('install on WSL registers the Windows Run entry through reg.exe instead of systemd', async () => {
+  const deps = linuxDeps({ PATH: '/usr/bin', WSL_DISTRO_NAME: 'Ubuntu 24.04', USER: 'luis' })
+  await service(['install'], deps, hostFor({ platform: 'linux', executablePath: '/home/luis/.local/bin/agentlink' }))
+
+  const script = join(device.deps.configDir, 'watch.sh')
+  expect(readFileSync(script, 'utf8')).toContain("'/home/luis/.local/bin/agentlink' watch")
+  expect(calls.map((call) => call.command)).toEqual(['pkill', 'pkill', 'reg.exe', 'powershell.exe'])
+  expect(calls[2]?.args).toContain(`conhost.exe --headless wsl.exe -d "Ubuntu 24.04" -u luis --exec /bin/sh ${script}`)
+  expect(existsSync(unitFile())).toBe(false)
+})
+
+test('install on WSL removes a systemd unit left by an older version', async () => {
+  const deps = linuxDeps({ PATH: '/usr/bin', WSL_DISTRO_NAME: 'Ubuntu', USER: 'luis' })
+  const linuxHost = hostFor({ platform: 'linux' })
+  await service(['install'], linuxDeps(), linuxHost)
+  expect(existsSync(unitFile())).toBe(true)
+  calls = []
+
+  await service(['install'], deps, linuxHost)
+
+  expect(existsSync(unitFile())).toBe(false)
+  expect(calls.some((call) => call.command === 'reg.exe')).toBe(true)
 })
 
 test('install refuses to run when the entry is not embedded in a compiled binary', async () => {
@@ -225,20 +260,16 @@ test('install on macOS without PATH or AGENTLINK_HOME uses the fallback PATH onl
   expect(plist).not.toContain('AGENTLINK_HOME')
 })
 
-test('scheduled task passes AGENTLINK_HOME through cmd /c only when set', () => {
-  expect(scheduledTaskArgs('C:\\a\\agentlink.exe', 'D:\\data dir').at(-1)).toBe(
-    'cmd /c "set AGENTLINK_HOME=D:\\data dir&& "C:\\a\\agentlink.exe" watch"',
-  )
-  expect(scheduledTaskArgs('C:\\a\\agentlink.exe').at(-1)).toBe('"C:\\a\\agentlink.exe" watch')
+test('the Windows watch script sets AGENTLINK_HOME only when given', () => {
+  expect(nativeWatchScript('C:\\a\\agentlink.exe', 'D:\\data dir')).toContain('set "AGENTLINK_HOME=D:\\data dir"\r\n')
+  expect(nativeWatchScript('C:\\a\\agentlink.exe')).not.toContain('AGENTLINK_HOME')
 })
 
-test('install on Windows wraps the action with AGENTLINK_HOME and creates no logs directory', async () => {
-  const exe = 'C:\\a\\agentlink.exe'
+test('install on Windows creates no logs directory', async () => {
   const deps = { ...device.deps, env: { AGENTLINK_HOME: 'D:\\data' } }
 
-  await service(['install'], deps, hostFor({ platform: 'win32', executablePath: exe }))
+  await service(['install'], deps, hostFor({ platform: 'win32', executablePath: 'C:\\a\\agentlink.exe' }))
 
-  expect(calls[0]?.args.at(-1)).toBe('cmd /c "set AGENTLINK_HOME=D:\\data&& "C:\\a\\agentlink.exe" watch"')
   expect(existsSync(join(device.deps.configDir, 'logs'))).toBe(false)
 })
 
@@ -306,13 +337,14 @@ test('uninstall on macOS boots the agent out and removes the plist, and is idemp
   expect(existsSync(plistFile())).toBe(false)
 })
 
-test('uninstall on Windows deletes the scheduled task even when it is already gone', async () => {
+test('uninstall on Windows removes the Run entry, the legacy task and the running watch even when already gone', async () => {
   await service(['uninstall'], device.deps, hostFor({ platform: 'win32', exec: async (command, args) => {
     calls.push({ command, args })
     return { code: 1, stdout: '', stderr: 'not found' }
   } }))
 
-  expect(calls).toEqual([{ command: 'schtasks', args: ['/Delete', '/TN', 'agentlink-watch', '/F'] }])
+  expect(calls.map((call) => call.command)).toEqual(['reg', 'schtasks', 'powershell'])
+  expect(calls[0]?.args).toEqual(['delete', RUN_KEY, '/v', 'agentlink', '/f'])
 })
 
 test('an unknown service action is a usage error', async () => {

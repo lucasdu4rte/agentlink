@@ -14,7 +14,7 @@ detect_os() {
   case "$(uname -s)" in
     Linux) echo linux ;;
     Darwin) echo darwin ;;
-    *) fail "sistema não suportado: $(uname -s). No Windows, rode este instalador dentro do WSL." ;;
+    *) fail "sistema não suportado: $(uname -s). No Windows nativo, use o install.ps1 (veja o README)." ;;
   esac
 }
 

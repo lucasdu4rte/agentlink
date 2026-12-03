@@ -36,7 +36,13 @@ curl -fsSL https://raw.githubusercontent.com/lucasdu4rte/agentlink/main/install.
 
 O instalador baixa o binário da última release para `~/.local/bin/agentlink`. `AGENTLINK_VERSION=v0.1.0` fixa uma versão e `AGENTLINK_INSTALL_DIR` troca a pasta. Rodar de novo atualiza.
 
-No Windows, instale dentro do WSL se o `claude` e o `gh` estiverem lá: o `agentlink` precisa estar no mesmo ambiente que os dois. Para o Windows nativo, baixe `agentlink-windows-x64.exe` da release e coloque numa pasta do `PATH` como `agentlink.exe`.
+No Windows, instale dentro do WSL se o `claude` e o `gh` estiverem lá: o `agentlink` precisa estar no mesmo ambiente que os dois. Para o Windows nativo, no PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/lucasdu4rte/agentlink/main/install.ps1 | iex
+```
+
+Nada disso pede administrador: o binário vai para `%LOCALAPPDATA%\Programs\agentlink` e a pasta entra no `PATH` do usuário. As mesmas variáveis do `install.sh` valem aqui.
 
 ### A partir do código
 
@@ -135,8 +141,11 @@ Códigos de saída: `0` ok, `1` erro, `2` uso incorreto, `3` revisão desatualiz
 ### Serviço de login
 
 - **macOS:** `service install` cria um agente do `launchd` com `RunAtLoad` e `KeepAlive` (`SuccessfulExit = false`). O `watch` sobe a cada login e o `launchd` o reinicia, com intervalo mínimo de 30 s, sempre que ele terminar com erro.
-- **Linux e WSL:** `service install` cria a unidade `agentlink-watch.service` do `systemd --user`, com `Restart=on-failure` a cada 30 s. No WSL isso exige o systemd ligado (`[boot]` e `systemd=true` em `/etc/wsl.conf`, depois `wsl --shutdown` no Windows); sem ele, o comando explica isso e a alternativa é deixar `agentlink watch` aberto num terminal. O serviço roda enquanto a distribuição do WSL estiver ativa. O aviso de revisão manual aparece como balão do Windows, via `powershell.exe`.
-- **Windows:** `service install` cria a tarefa agendada `agentlink-watch` (gatilho: logon) e a inicia na hora. A tarefa **não reinicia o `watch` se ele cair**: até o próximo login, nada é revisado. Depois de uma queda, rode `schtasks /Run /TN agentlink-watch` (ou `agentlink watch` num terminal). Os pedidos que chegarem nesse intervalo ficam no relay por até 7 dias.
+- **Linux:** `service install` cria a unidade `agentlink-watch.service` do `systemd --user`, com `Restart=on-failure` a cada 30 s.
+- **WSL:** `service install` registra o início no login do **Windows** (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, via `reg.exe`), que abre o `watch` dentro da distribuição, sem janela. Não precisa de systemd, `sudo` nem administrador, e o WSL sobe no login mesmo sem ninguém abrir um terminal. O script `watch.sh` na pasta de dados reinicia o `watch` 30 s depois de uma queda. Uma unidade systemd de versão anterior é removida. O aviso de revisão manual aparece como balão do Windows, via `powershell.exe`.
+- **Windows:** mesma chave `Run` do usuário, apontando para `watch.cmd` na pasta de dados, que reinicia o `watch` 30 s depois de uma queda. Sem administrador (a tarefa agendada de logon das versões anteriores exigia; ela é apagada se existir).
+
+Nos dois casos do Windows o processo roda escondido com `conhost.exe --headless`. `service uninstall` remove a entrada e encerra o `watch` em execução.
 
 ## Confinamento do agente revisor
 
@@ -204,7 +213,7 @@ O `e2e` sobe o relay com `wrangler dev` (modo local, sem login nem deploy) numa 
 
 O binário Linux foi executado num container (`init`, `status`, arquivo de chaves `600`, `skill install` e a recusa do `service install` sem systemd), contra o relay publicado. Falta confirmar no WSL de verdade:
 
-1. `agentlink service install` com o systemd ligado: `systemctl --user status agentlink-watch` deve mostrar `active (running)`.
+1. `agentlink service install` sem systemd e sem `sudo`: em `reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v agentlink` aparece o comando com `wsl.exe`; `pgrep -af "agentlink watch"` mostra o processo, sem nenhuma janela aberta no Windows. Depois de logoff e login, sem abrir o WSL, `agentlink status` mostra o relay conectado. `pkill -f "agentlink watch"` e, 30 s depois, o processo volta.
 2. O balão de revisão manual: com um pedido para uma branch em modo `manual`, o `watch` deve mostrar "agentlink: revisão aguardando você" no Windows.
 
 ## Verificação pendente no Windows
@@ -221,6 +230,6 @@ O binário `dist/agentlink-windows-x64.exe` compila, mas nada abaixo foi executa
 2. **`init` e `status`.** `agentlink init luis --relay <url>` e depois `agentlink status`. Esperado: `Registrado como luis`; `status` mostra `Conexão: conectado`. Em `Painel de Controle > Gerenciador de Credenciais > Credenciais do Windows`, entradas do serviço `agentlink` (`device-keys` e `storage-key`).
 3. **Pareamento e fingerprint** com o Lucas: os dois lados devem exibir o mesmo fingerprint (seis grupos de cinco dígitos), e `agentlink status` deve repetir esse valor ao lado do par.
 4. **Notificação.** Com um pedido para uma branch em modo `manual`, o `watch` deve mostrar um balão "agentlink: revisão aguardando você" na bandeja. Sem balão, a notificação (PowerShell `NotifyIcon`) não funciona nessa máquina.
-5. **`service install`.** `agentlink service install`, depois `schtasks /Query /TN agentlink-watch`. Esperado: tarefa listada, estado `Pronto`/`Em execução`. Faça logoff e login: `agentlink status` deve mostrar o relay conectado sem abrir um terminal; confira que o `watch` está rodando no Gerenciador de Tarefas. Encerre o processo `agentlink.exe` pelo Gerenciador de Tarefas e confirme que ele **não** volta sozinho (comportamento esperado no Windows); `schtasks /Run /TN agentlink-watch` deve subi-lo de novo. `agentlink service uninstall` deve remover a tarefa (`schtasks /Query /TN agentlink-watch` passa a falhar).
+5. **`service install` como usuário comum.** Num PowerShell sem "Executar como administrador": `agentlink service install`, depois `reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v agentlink`. Esperado: entrada listada, nenhum pedido de UAC e nenhuma janela de console aberta. O `agentlink.exe` aparece no Gerenciador de Tarefas. Encerre-o por lá: em cerca de 30 s ele volta. Faça logoff e login: `agentlink status` mostra o relay conectado sem abrir um terminal. `agentlink service uninstall` remove a entrada e encerra o processo.
 6. **Encerramento do runner (process group).** No Windows o runner é encerrado sem grupo de processos (`child.kill`), então um agente que dispara subprocessos pode deixar netos vivos após o tempo limite. Teste: configure `[runner] command = ["powershell", "-Command", "Start-Process ping -ArgumentList '-t','127.0.0.1'; Start-Sleep 600"]`, envie um pedido, e force o tempo limite (ou Ctrl+C duas vezes no `watch`). Esperado: o `powershell` termina; verifique no Gerenciador de Tarefas se o `PING.EXE` também terminou. Se sobrar, é preciso encerrar a árvore com `taskkill /T /F /PID <pid>`.
 7. **Revisão de ponta a ponta** com `gh` autenticado: o Lucas envia um PR para `dev`; o `watch` do Luis deve publicar a aprovação e o Lucas receber `approved` em `agentlink history`.
