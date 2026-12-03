@@ -1,0 +1,95 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Geist Variable', system-ui, sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-muted: var(--muted);
+  --color-line: var(--border);
+  --color-fg: var(--fg);
+  --color-sub: var(--sub);
+  --color-ok: var(--ok);
+  --color-okbg: var(--okbg);
+  --color-warn: var(--warn);
+  --color-warnbg: var(--warnbg);
+  --color-bad: var(--bad);
+  --color-badbg: var(--badbg);
+  --color-accent: var(--accent);
+}
+
+:root {
+  --accent: #6366f1;
+  --bg: #fafafa;
+  --panel: #ffffff;
+  --muted: #f4f4f5;
+  --border: #e4e4e7;
+  --fg: #09090b;
+  --sub: #52525b;
+  --ok: #166534;
+  --okbg: #dcfce7;
+  --warn: #92400e;
+  --warnbg: #fef3c7;
+  --bad: #9f1239;
+  --badbg: #ffe4e6;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #09090b;
+    --panel: #111113;
+    --muted: #1c1c1f;
+    --border: #27272a;
+    --fg: #fafafa;
+    --sub: #a1a1aa;
+    --ok: #4ade80;
+    --okbg: #052e16;
+    --warn: #fbbf24;
+    --warnbg: #422006;
+    --bad: #fb7185;
+    --badbg: #4c0519;
+  }
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  cursor: default;
+}
+
+input,
+textarea,
+.selectable {
+  user-select: text;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+}
